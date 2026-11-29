@@ -152,6 +152,8 @@ struct DeviceNONE final : public DeviceBase {
 
         m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = 32;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = (uint32_t)(-1);
+        m_Desc.shaderStage.rayTracing.shaderBindingTableMaxHitGroupRecordIndex = (uint32_t)(-1);
+        m_Desc.shaderStage.rayTracing.shaderBindingTableMaxMissRecordIndex = (uint32_t)(-1);
         m_Desc.shaderStage.rayTracing.recursionMaxDepth = 31;
 
         m_Desc.accelerationStructure.primitiveMaxNum = (uint32_t)(-1);
@@ -1380,6 +1382,10 @@ static Result NRI_CALL CreateSwapChain(Device&, const SwapChainDesc&, SwapChain*
 static void NRI_CALL DestroySwapChain(SwapChain*) {
 }
 
+static uint64_t NRI_CALL GetSwapChainNativeObject(const SwapChain*) {
+    return 0;
+}
+
 static Texture* const* NRI_CALL GetSwapChainTextures(const SwapChain&, uint32_t& textureNum) {
     static Texture* const textures[1] = {DummyObject<Texture>()};
     textureNum = 1;
@@ -1415,6 +1421,7 @@ Result DeviceNONE::FillFunctionTable(SwapChainInterface& table) const {
     table.AcquireNextTexture = ::AcquireNextTexture;
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
+    table.GetSwapChainNativeObject = ::GetSwapChainNativeObject;
 
     return Result::SUCCESS;
 }

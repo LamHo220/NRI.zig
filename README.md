@@ -36,36 +36,40 @@ There is [NVRHI](https://github.com/NVIDIA-RTX/NVRHI), which offers a higher-lev
 *NRI* is console friendly. Console backends for *Nintendo Switch (NVN)*, *PlayStation 5 (AGC)* and *Xbox (D3D12.x)* are possible. These are not included in this public repository and cannot be maintained by NVIDIA. Authorized developers may maintain them in access-controlled repositories. Generic API fixes for console portability are welcome here.
 
 ## KEY FEATURES
- - *Multi-API support* - a unified interface for *D3D12*, *Vulkan*, *D3D11*, *WebGPU*, and native *Metal 4* (default *D3D11* behavior is changed to match *D3D12*/VK using *NVAPI* or **AMD AGS** libraries, where applicable)
- - *C/C++ compatible* - native interface, compatible with both languages (can be used as a *shared* or *static* library)
- - *High performance* - low overhead, with support for user-provided memory allocators
- - *Modern hardware tech* - support for Ray Tracing, Mesh Shaders, descriptor indexing (including directly indexed descriptor heaps) and more
- - *Mobile-ready* - optimized for Tile-Based Rendering (TBR/TBDR) architectures and friendly to mobile-oriented API designs
- - *Portable API shape* - explicit resource, command and synchronization models suitable for console GAPIs, with capability reporting for optional features
- - *D3D12 Ultimate* - full support, including Enhanced Barriers
- - *Platform Flexibility* - Windows, Linux, macOS, iOS, and Android support
- - *Developer Experience* - integrated GAPI and NRI validation, VK [printf](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/main/docs/debug_printf.md), and timeline annotations (GAPI, [NVTX](https://github.com/NVIDIA/NVTX) and [PIX](https://devblogs.microsoft.com/pix/winpixeventruntime/), if "WinPixEventRuntime.dll" is nearby)
- - *Memory Management* - integration with *Vulkan Memory Allocator* and *D3D12 Memory Allocator* to ease memory management and memory reuse
- - *C# bindings* - available through the community project [SharpNRI](https://github.com/Nullpoint56/SharpNRI)
+- *Multi-API support* - a unified interface for *D3D12*, *Vulkan*, *D3D11*, *WebGPU*, and native *Metal 4* (default *D3D11* behavior is changed to match *D3D12*/VK using *NVAPI* or **AMD AGS** libraries, where applicable)
+- *C/C++ compatible* - native interface, compatible with both languages (can be used as a *shared* or *static* library)
+- *High performance* - low overhead, with support for user-provided memory allocators
+- *Modern hardware tech* - support for Ray Tracing, Mesh Shaders, descriptor indexing (including directly indexed descriptor heaps) and more
+- *Mobile-ready* - optimized for Tile-Based Rendering (TBR/TBDR) architectures and friendly to mobile-oriented API designs
+- *Portable API shape* - explicit resource, command and synchronization models suitable for console GAPIs, with capability reporting for optional features
+- *D3D12 Ultimate* - full support, including Enhanced Barriers
+- *Platform Flexibility* - Windows, Linux, macOS, iOS, and Android support
+- *Developer Experience* - integrated GAPI and NRI validation, VK [printf](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/main/docs/debug_printf.md), and timeline annotations (GAPI, [NVTX](https://github.com/NVIDIA/NVTX) and [PIX](https://devblogs.microsoft.com/pix/winpixeventruntime/), if "WinPixEventRuntime.dll" is nearby)
+- *Memory Management* - integration with *Vulkan Memory Allocator* and *D3D12 Memory Allocator* to ease memory management and memory reuse
 
 Available interfaces:
- - `NRI.h` - core functionality
- - `NRIDeviceCreation.h` - device creation and related functionality
- - `NRIHelper.h` - a collection of various helpers to ease use of the core interface
- - `NRIDescriptorHeap.h` - directly indexed descriptor heaps
- - `NRIImgui.h` - a lightweight *ImGui* renderer (no *ImGui* dependency)
- - `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
- - `NRIMeshShader.h` - mesh shaders
- - `NRIRayTracing.h` - ray tracing
- - `NRIStreamer.h` - a convenient way to stream data into resources
- - `NRISwapChain.h` - swap chain and related functionality
- - `NRIUpscaler.h` - a configurable collection of common upscalers (*NIS*, *FSR*, *XeSS*, *DLSS-SR*, *DLSS-RR*, *MetalFX*)
- - `NRIVideo.h` - hardware video encoding and decoding
- - `NRIWrapperD3D11.h`, `NRIWrapperD3D12.h`, `NRIWrapperVK.h`, `NRIWrapperMetal.h` - interoperability with native GAPI devices and resources
+- `NRI.h` - core functionality
+- `NRIDeviceCreation.h` - device creation and related functionality
+- `NRIHelper.h` - a collection of various helpers to ease use of the core interface
+- `NRIDescriptorHeap.h` - directly indexed descriptor heaps
+- `NRIImgui.h` - a lightweight *ImGui* renderer (no *ImGui* dependency)
+- `NRILowLatency.h` - low latency support (aka *NVIDIA REFLEX*)
+- `NRIMeshShader.h` - mesh shaders
+- `NRIRayTracing.h` - ray tracing
+- `NRIStreamer.h` - a convenient way to stream data into resources
+- `NRISwapChain.h` - swap chain and related functionality
+- `NRIUpscaler.h` - a configurable collection of common upscalers (*NIS*, *FSR*, *XeSS*, *DLSS-SR*, *DLSS-RR*, *MetalFX*)
+- `NRIVideo.h` - hardware video encoding and decoding
+- `NRIWrapperD3D11.h`, `NRIWrapperD3D12.h`, `NRIWrapperVK.h`, `NRIWrapperMetal.h` - interoperability with native GAPI devices and resources
 
 Repository organization:
 - development takes place on the `main` branch
 - stable versions are available in the `Releases` section
+
+## LANGUAGE BINDINGS
+
+- C#: [SharpNRI](https://github.com/Nullpoint56/SharpNRI)
+- Odin: [NRI-Odin](https://github.com/steinarb1234/NRI-Odin)
 
 ## FORK DIFFERENCES
 
@@ -221,7 +225,7 @@ Supported (instance):
 - _VK_KHR_get_surface_capabilities2_, _VK_KHR_surface_, _VK_KHR_win32_surface_, _VK_KHR_xlib_surface_, _VK_KHR_wayland_surface_, _VK_KHR_android_surface_, _VK_EXT_metal_surface_, _VK_EXT_swapchain_colorspace_, _VK_EXT_debug_utils_, _VK_EXT_surface_maintenance1_
 
 Supported:
-- _VK_KHR_external_memory_win32_, _VK_KHR_external_semaphore_win32_, _VK_KHR_external_memory_fd_, _VK_KHR_external_semaphore_fd_, _VK_KHR_copy_commands2_, _VK_KHR_dynamic_rendering_, _VK_KHR_format_feature_flags2_, _VK_KHR_swapchain_, _VK_KHR_present_id_, _VK_KHR_present_wait_, _VK_KHR_swapchain_mutable_format_, _VK_KHR_push_descriptor_, _VK_KHR_maintenance4_, _VK_KHR_maintenance5_, _VK_KHR_maintenance6_, _VK_KHR_maintenance7_, _VK_KHR_maintenance8_, _VK_KHR_maintenance9_, _VK_KHR_maintenance10_, _VK_KHR_extended_flags_, _VK_KHR_line_rasterization_, _VK_KHR_fragment_shading_rate_, _VK_KHR_pipeline_library_, _VK_KHR_ray_tracing_pipeline_, _VK_KHR_acceleration_structure_ (depends on _VK_KHR_deferred_host_operations_), _VK_KHR_ray_query_, _VK_KHR_ray_tracing_position_fetch_, _VK_KHR_ray_tracing_maintenance1_, _VK_KHR_fragment_shader_barycentric_, _VK_KHR_shader_clock_, _VK_KHR_compute_shader_derivatives_, _VK_KHR_unified_image_layouts_, _VK_KHR_shader_integer_dot_product_, _VK_KHR_shader_untyped_pointers_, _VK_KHR_sampler_ycbcr_conversion_, _VK_KHR_load_store_op_none_, _VK_KHR_dynamic_rendering_local_read_, _VK_EXT_extended_dynamic_state_, _VK_EXT_calibrated_timestamps_, _VK_EXT_pipeline_creation_cache_control_, _VK_EXT_pipeline_robustness_, _VK_EXT_host_image_copy_, _VK_EXT_load_store_op_none_, _VK_EXT_image_robustness_, _VK_EXT_subgroup_size_control_, _VK_EXT_mutable_descriptor_type_, _VK_EXT_descriptor_heap_, _VK_EXT_swapchain_maintenance1_, _VK_EXT_present_mode_fifo_latest_ready_, _VK_EXT_opacity_micromap_, _VK_EXT_sample_locations_, _VK_EXT_conservative_rasterization_, _VK_EXT_mesh_shader_, _VK_EXT_shader_atomic_float_, _VK_EXT_shader_atomic_float2_, _VK_EXT_memory_budget_, _VK_EXT_memory_priority_, _VK_EXT_image_sliced_view_of_3d_, _VK_EXT_custom_border_color_, _VK_EXT_robustness2_, _VK_EXT_fragment_shader_interlock_, _VK_EXT_zero_initialize_device_memory_, _VK_EXT_device_fault_, _VK_KHR_video_queue_, _VK_KHR_video_decode_queue_, _VK_KHR_video_encode_queue_, _VK_KHR_video_decode_h264_, _VK_KHR_video_decode_h265_, _VK_KHR_video_decode_av1_, _VK_KHR_video_encode_h264_, _VK_KHR_video_encode_h265_, _VK_KHR_video_encode_av1_, _VK_KHR_video_maintenance1_, _VK_KHR_video_maintenance2_, _VK_NV_low_latency2_, _VK_NVX_binary_import_, _VK_NVX_image_view_handle_
+- _VK_KHR_external_memory_win32_, _VK_KHR_external_semaphore_win32_, _VK_KHR_external_memory_fd_, _VK_KHR_external_semaphore_fd_, _VK_KHR_copy_commands2_, _VK_KHR_dynamic_rendering_, _VK_KHR_format_feature_flags2_, _VK_KHR_swapchain_, _VK_KHR_present_id_, _VK_KHR_present_wait_, _VK_KHR_swapchain_mutable_format_, _VK_KHR_push_descriptor_, _VK_KHR_maintenance4_, _VK_KHR_maintenance5_, _VK_KHR_maintenance6_, _VK_KHR_maintenance7_, _VK_KHR_maintenance8_, _VK_KHR_maintenance9_, _VK_KHR_maintenance10_, _VK_KHR_extended_flags_, _VK_KHR_line_rasterization_, _VK_KHR_fragment_shading_rate_, _VK_KHR_pipeline_library_, _VK_KHR_ray_tracing_pipeline_, _VK_KHR_acceleration_structure_ (depends on _VK_KHR_deferred_host_operations_), _VK_KHR_ray_query_, _VK_KHR_ray_tracing_position_fetch_, _VK_KHR_ray_tracing_maintenance1_, _VK_KHR_fragment_shader_barycentric_, _VK_KHR_shader_clock_, _VK_KHR_compute_shader_derivatives_, _VK_KHR_unified_image_layouts_, _VK_KHR_shader_integer_dot_product_, _VK_KHR_shader_untyped_pointers_, _VK_KHR_sampler_ycbcr_conversion_, _VK_KHR_load_store_op_none_, _VK_KHR_dynamic_rendering_local_read_, _VK_EXT_extended_dynamic_state_, _VK_EXT_calibrated_timestamps_, _VK_EXT_pipeline_creation_cache_control_, _VK_EXT_pipeline_robustness_, _VK_EXT_host_image_copy_, _VK_EXT_load_store_op_none_, _VK_EXT_image_robustness_, _VK_EXT_subgroup_size_control_, _VK_EXT_mutable_descriptor_type_, _VK_EXT_descriptor_heap_, _VK_EXT_swapchain_maintenance1_, _VK_EXT_present_mode_fifo_latest_ready_, _VK_EXT_opacity_micromap_, _VK_EXT_ray_tracing_invocation_reorder_, _VK_EXT_sample_locations_, _VK_EXT_conservative_rasterization_, _VK_EXT_mesh_shader_, _VK_EXT_shader_atomic_float_, _VK_EXT_shader_atomic_float2_, _VK_EXT_memory_budget_, _VK_EXT_memory_priority_, _VK_EXT_image_sliced_view_of_3d_, _VK_EXT_custom_border_color_, _VK_EXT_robustness2_, _VK_EXT_fragment_shader_interlock_, _VK_EXT_zero_initialize_device_memory_, _VK_EXT_device_fault_, _VK_KHR_video_queue_, _VK_KHR_video_decode_queue_, _VK_KHR_video_encode_queue_, _VK_KHR_video_decode_h264_, _VK_KHR_video_decode_h265_, _VK_KHR_video_decode_av1_, _VK_KHR_video_encode_h264_, _VK_KHR_video_encode_h265_, _VK_KHR_video_encode_av1_, _VK_KHR_video_maintenance1_, _VK_KHR_video_maintenance2_, _VK_NV_low_latency2_, _VK_NVX_binary_import_, _VK_NVX_image_view_handle_
 
 ## SAMPLES OVERVIEW
 
