@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .vulkan_headers = .{
-            .url = "git+https://github.com/KhronosGroup/Vulkan-Headers#v1.4.368",
-            .hash = "N-V-__8AAGrcigJk__pPsEdMgID-QhKWYAi-MHHn3sn5HOI6",
+            .url = "git+https://github.com/KhronosGroup/Vulkan-Headers#v1.4.369",
+            .hash = "N-V-__8AAB5MiwIHZ-xzOzH98dswZMouQWfEZ1cimKD-hmEt",
             .lazy = true,
         },
         .vulkan_ma = .{
@@ -20,8 +20,8 @@
             .lazy = true,
         },
         .d3d12ma = .{
-            .url = "git+https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator#1d86c1130f61453634b1df85782e1fecfd59a525",
-            .hash = "N-V-__8AAFFdMABADClCZMTslMw0L6IpsRD6ZGjA5arlLQP4",
+            .url = "git+https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator#600949266be004553f74c9ef809384380a9d44cf",
+            .hash = "N-V-__8AAKV7MAAi3ihB2AwMpp-SkwCTq3mqU85oNlzO7XiT",
             .lazy = true,
         },
         .pix = .{

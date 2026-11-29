@@ -78,7 +78,7 @@ This repository is a fork of [NVIDIA-RTX/NRI](https://github.com/NVIDIA-RTX/NRI)
 - *Zig package support* - `build.zig`, `build.zig.zon` and `Scripts/agility_sdk.zig` build NRI as a standard Zig package, install the public headers, and expose the options documented in [ZIG PACKAGE](#zig-package)
 - *Windows non-MSVC toolchains* - the default Zig target (`x86_64-windows-gnu`, using Zig's bundled mingw-w64 headers) is supported alongside MSVC. This only affects header/code compatibility, not runtime behavior:
     - `Source/Shared/D3D12Compat.h` normalizes the WIDL value-returning vs out-parameter COM signatures exposed by different `d3d12.h` variants
-    - `Scripts/d3d12_guids.h` provides the D3D12 GUID definitions on non-MSVC builds
+    - `Scripts/d3d12_guids.h` provides the D3D12 GUID definitions on non-MSVC builds and hides `ID3D12DeviceConfiguration` from *D3D12 Memory Allocator*, whose `GetDesc` uses the out-parameter signature there, so it falls back to the legacy feature queries
     - `Source/Shared/D3D11Compat.h` fills in D3D11 limit macros missing from mingw-w64 headers
     - D3D12 call sites that relied on value-returning COM methods use the helpers from `D3D12Compat.h` instead
 - *Zig build artifacts ignored by Git* - `.zig-cache/`, `zig-out/`, `zig-pkg/`
