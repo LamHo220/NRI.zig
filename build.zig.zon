@@ -68,6 +68,7 @@
         "Shaders",
         "Scripts/agility_sdk.zig",
         "Scripts/d3d12_guids.h",
+        "Scripts/d3dkmthk.h",
         "Scripts/pix.h",
         "LICENSE.txt",
         "README.md",

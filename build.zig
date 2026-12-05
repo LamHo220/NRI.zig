@@ -165,6 +165,7 @@ fn addD3D11(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]con
     mod.linkSystemLibrary("d3d11", .{ .needed = true });
     mod.linkSystemLibrary("dxgi", .{ .needed = true });
     mod.linkSystemLibrary("dxguid", .{ .needed = true });
+    mod.linkSystemLibrary("gdi32", .{ .needed = true });
 }
 
 fn addD3D12(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]const u8), flags: *std.ArrayList([]const u8), config: Config, agility: ?AgilitySdk) !void {
@@ -196,6 +197,7 @@ fn addD3D12(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]con
     mod.linkSystemLibrary("dxgi", .{ .needed = true });
     mod.linkSystemLibrary("dxguid", .{ .needed = true });
     mod.linkSystemLibrary("uuid", .{ .needed = true });
+    mod.linkSystemLibrary("gdi32", .{ .needed = true });
 }
 
 fn addVulkan(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]const u8), config: Config) !void {
