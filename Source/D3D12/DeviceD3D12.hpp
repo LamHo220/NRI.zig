@@ -1113,6 +1113,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
 
     m_Desc.shaderStage.vertex.attributeMaxNum = D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
     m_Desc.shaderStage.vertex.streamMaxNum = D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
+    m_Desc.shaderStage.vertex.instanceStepRateMax = UINT32_MAX;
     m_Desc.shaderStage.vertex.outputComponentMaxNum = D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT * 4;
 
     m_Desc.shaderStage.tesselationControl.generationMaxLevel = D3D12_HS_MAXTESSFACTOR_UPPER_BOUND;
@@ -1246,6 +1247,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
 
     m_Desc.features.swapChain = HasOutput();
     m_Desc.features.waitableSwapChain = m_Desc.features.swapChain && SUCCEEDED(hr);
+    m_Desc.features.presentTiming = m_Desc.features.swapChain;
     m_Desc.features.resizableSwapChain = m_Desc.features.swapChain;
     m_Desc.features.flexibleMultiview = options3.ViewInstancingTier != D3D12_VIEW_INSTANCING_TIER_NOT_SUPPORTED;
     m_Desc.features.layerBasedMultiview = options3.ViewInstancingTier != D3D12_VIEW_INSTANCING_TIER_NOT_SUPPORTED;
@@ -1292,6 +1294,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.features.descriptorHeap = m_Desc.tiers.bindless >= 2;
     m_Desc.features.video = m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_DECODE] != 0 || m_Desc.adapterDesc.queueNum[(size_t)QueueType::VIDEO_ENCODE] != 0;
     m_Desc.features.extendedDynamicState = true;
+    m_Desc.features.instanceStepRate = true;
     m_Desc.features.resourceAliasing = true;
 
     ComPtr<ID3D12VideoDevice> videoDevice;
