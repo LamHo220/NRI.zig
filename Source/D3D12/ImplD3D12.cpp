@@ -63,6 +63,26 @@ Result CreateDeviceD3D12(const DeviceCreationDesc& desc, const DeviceCreationD3D
     return CreateImplementation(desc.allocationCallbacks, device, Allocate<DeviceD3D12>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks), desc, descD3D12);
 }
 
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+Result ApplyAgilitySdkPathD3D12(const char* agilitySdkPath, const CallbackInterface* callbackInterface) {
+    if (!agilitySdkPath)
+        return Result::SUCCESS;
+
+    HRESULT hr = ApplyAgilitySdkPath(agilitySdkPath);
+    if (callbackInterface) {
+        char message[NRI_MAX_MESSAGE_LENGTH];
+        if (SUCCEEDED(hr))
+            snprintf(message, sizeof(message), "Using Agility SDK v1.%u from '%s'", (uint32_t)NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath);
+        else
+            snprintf(message, sizeof(message), "Continuing with the current D3D12 runtime. Failed to apply Agility SDK from '%s' (0x%08X)", agilitySdkPath, (uint32_t)hr);
+
+        callbackInterface->MessageCallback(SUCCEEDED(hr) ? Message::INFO : Message::WARNING, __FILE__, __LINE__, message, callbackInterface->userArg);
+    }
+
+    return GetResultFromHRESULT(hr);
+}
+#endif
+
 //============================================================================================================================================================================================
 #pragma region[  Core  ]
 
@@ -1312,6 +1332,10 @@ static Texture* const* NRI_CALL GetSwapChainTextures(const SwapChain& swapChain,
     return ((SwapChainD3D12&)swapChain).GetTextures(textureNum);
 }
 
+static Result NRI_CALL GetDisplayRefreshInfo(SwapChain& swapChain, DisplayRefreshInfo& info) {
+    return ((SwapChainD3D12&)swapChain).GetDisplayRefreshInfo(info);
+}
+
 static Result NRI_CALL GetDisplayDesc(SwapChain& swapChain, DisplayDesc& displayDesc) {
     return ((SwapChainD3D12&)swapChain).GetDisplayDesc(displayDesc);
 }
@@ -1344,6 +1368,7 @@ Result DeviceD3D12::FillFunctionTable(SwapChainInterface& table) const {
     table.DestroySwapChain = ::DestroySwapChain;
     table.GetSwapChainTextures = ::GetSwapChainTextures;
     table.GetDisplayDesc = ::GetDisplayDesc;
+    table.GetDisplayRefreshInfo = ::GetDisplayRefreshInfo;
     table.AcquireNextTexture = ::AcquireNextTexture;
     table.WaitForPresent = ::WaitForPresent;
     table.QueuePresent = ::QueuePresent;
