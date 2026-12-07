@@ -5,8 +5,8 @@ const Target = Build.ResolvedTarget;
 const OptimizeMode = std.builtin.OptimizeMode;
 const Compile = Build.Step.Compile;
 
-const agility_version = "1.620.2";
-const agility_version_major = "620";
+const agility_version = "1.621.0";
+const agility_version_major = "621";
 const agility_dir = "AgilitySDK";
 
 const agility_url = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/" ++
