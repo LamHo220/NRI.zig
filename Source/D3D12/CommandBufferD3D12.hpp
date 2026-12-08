@@ -2783,7 +2783,7 @@ NRI_INLINE void CommandBufferD3D12::Barrier(const BarrierDesc& barrierDesc) {
 
             const bool needsResourceFlags = (in.before.access == AccessBits::NONE && in.before.stages != StageBits::NONE) ||
                                             (in.after.access == AccessBits::NONE && in.after.stages != StageBits::NONE);
-            const D3D12_RESOURCE_FLAGS resourceFlags = needsResourceFlags ? ((ID3D12Resource*)buffer)->GetDesc().Flags : D3D12_RESOURCE_FLAG_NONE;
+            const D3D12_RESOURCE_FLAGS resourceFlags = needsResourceFlags ? GetNativeDesc((ID3D12Resource*)buffer).Flags : D3D12_RESOURCE_FLAG_NONE;
             const BufferBarrierScope before = GetBufferBarrierScope(resourceFlags, in.before, false);
             const BufferBarrierScope after = GetBufferBarrierScope(resourceFlags, in.after, true);
 
