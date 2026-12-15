@@ -34,6 +34,8 @@ const Config = struct {
     metal_shader_converter: bool,
     xlib: bool,
     wayland: bool,
+    vulkan_sdk: ?[]const u8,
+    vma_path: ?[]const u8,
 };
 
 pub fn build(b: *Build) !void {
@@ -53,6 +55,8 @@ pub fn build(b: *Build) !void {
         .metal_shader_converter = b.option(bool, "metal_shader_converter", "Convert DXIL to Metal IR") orelse false,
         .xlib = b.option(bool, "xlib", "Enable the Xlib Vulkan surface") orelse true,
         .wayland = b.option(bool, "wayland", "Enable the Wayland Vulkan surface") orelse false,
+        .vulkan_sdk = b.option([]const u8, "vulkan_sdk", "Path to the Vulkan SDK (default: VULKAN_SDK or VK_SDK_PATH)"),
+        .vma_path = b.option([]const u8, "vma_path", "Override path to VMA include directory containing vk_mem_alloc.h"),
     };
 
     if (config.agility_sdk and (backend != .d3d12 or !windows)) {
@@ -162,10 +166,10 @@ fn addD3D11(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]con
 
     mod.addCMacro("NRI_ENABLE_D3D11_SUPPORT", "1");
     try files.append(b.allocator, "Source/D3D11/ImplD3D11.cpp");
+    mod.linkSystemLibrary("gdi32", .{ .needed = true });
     mod.linkSystemLibrary("d3d11", .{ .needed = true });
     mod.linkSystemLibrary("dxgi", .{ .needed = true });
     mod.linkSystemLibrary("dxguid", .{ .needed = true });
-    mod.linkSystemLibrary("gdi32", .{ .needed = true });
 }
 
 fn addD3D12(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]const u8), flags: *std.ArrayList([]const u8), config: Config, agility: ?AgilitySdk) !void {
@@ -193,26 +197,47 @@ fn addD3D12(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]con
     }
 
     try files.append(b.allocator, "Source/D3D12/ImplD3D12.cpp");
+    mod.linkSystemLibrary("gdi32", .{ .needed = true });
     mod.linkSystemLibrary("d3d12", .{ .needed = true });
     mod.linkSystemLibrary("dxgi", .{ .needed = true });
     mod.linkSystemLibrary("dxguid", .{ .needed = true });
     mod.linkSystemLibrary("uuid", .{ .needed = true });
-    mod.linkSystemLibrary("gdi32", .{ .needed = true });
+}
+
+fn resolveVulkanSdk(b: *Build, override: ?[]const u8) []const u8 {
+    return override orelse
+        b.graph.environ_map.get("VULKAN_SDK") orelse
+        b.graph.environ_map.get("VK_SDK_PATH") orelse
+        @panic("VULKAN_SDK or VK_SDK_PATH is not set (or pass -Dvulkan_sdk)");
+}
+
+fn resolveVmaInclude(b: *Build, target: Target, config: Config) ![]const u8 {
+    if (config.vma_path) |vma_path| {
+        const sub_inc = try std.fs.path.join(b.allocator, &.{ vma_path, "include" });
+        const sub_header = try std.fs.path.join(b.allocator, &.{ sub_inc, "vk_mem_alloc.h" });
+        if (std.Io.Dir.cwd().access(b.graph.io, sub_header, .{})) |_| {
+            return sub_inc;
+        } else |_| {}
+        return vma_path;
+    }
+    const sdk = resolveVulkanSdk(b, config.vulkan_sdk);
+    const inc_dir = if (target.result.os.tag == .windows) "Include" else "include";
+    return try std.fs.path.join(b.allocator, &.{ sdk, inc_dir, "vma" });
 }
 
 fn addVulkan(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]const u8), config: Config) !void {
     const headers = try b.dependencyLazy("vulkan_headers", .{});
-    const vma = try b.dependencyLazy("vulkan_ma", .{});
 
     mod.addIncludePath(headers.path("include"));
-    mod.addIncludePath(vma.path("include"));
+    mod.addIncludePath(.{ .cwd_relative = try resolveVmaInclude(b, target, config) });
     mod.addCMacro("NRI_ENABLE_VK_SUPPORT", "1");
 
     switch (target.result.os.tag) {
         .windows => {
             mod.addCMacro("VK_USE_PLATFORM_WIN32_KHR", "1");
-            const sdk = b.graph.environ_map.get("VULKAN_SDK") orelse @panic("VULKAN_SDK is not set");
-            const lib = try std.fs.path.join(b.allocator, &.{ sdk, "Lib", "vulkan-1.lib" });
+            const sdk = resolveVulkanSdk(b, config.vulkan_sdk);
+            const lib_dir = if (target.result.cpu.arch.isAARCH64()) "Lib-ARM64" else "Lib";
+            const lib = try std.fs.path.join(b.allocator, &.{ sdk, lib_dir, "vulkan-1.lib" });
             mod.addObjectFile(.{ .cwd_relative = lib });
         },
         .macos => {
