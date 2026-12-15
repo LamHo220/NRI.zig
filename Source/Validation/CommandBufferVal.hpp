@@ -203,6 +203,7 @@ static bool ValidateHostTextureState(const DeviceVal& device, uint32_t i, const 
 static inline bool ValidateResolveAttachmentState(const DeviceVal& device, uint32_t i, const TextureDesc& textureDesc, PlaneBits planes, const AccessLayoutStage& state, const char* stateName) {
     bool source = state.access & AccessBits::RESOLVE_ATTACHMENT_SOURCE;
     bool destination = state.access & AccessBits::RESOLVE_ATTACHMENT_DESTINATION;
+
     if (!source && !destination)
         return true;
 
@@ -606,8 +607,7 @@ NRI_INLINE Result CommandBufferVal::End() {
         NRI_REPORT_ERROR(&m_Device, "'CmdEndAnnotation' is called more times than 'CmdBeginAnnotation'");
 
     Result result = GetCoreInterfaceImpl().EndCommandBuffer(*GetImpl());
-    if (result == Result::SUCCESS)
-        m_IsRecordingStarted = m_IsWrapped;
+    m_IsRecordingStarted = m_IsWrapped;
 
     return result;
 }
@@ -815,7 +815,8 @@ NRI_INLINE void CommandBufferVal::BeginRendering(const RenderingDesc& renderingD
         // Without a separate "stencil" attachment the stencil plane is resolved with "depth.resolveOp"
         const ResolveOp resolveOp = renderingDesc.depth.resolveOp;
         const DescriptorVal& depthVal = *(DescriptorVal*)renderingDesc.depth.descriptor;
-        const bool isStencilResolved = GetFormatProps(depthVal.GetFormat()).isStencil && !renderingDesc.stencil.descriptor;
+        bool isStencilResolved = GetFormatProps(depthVal.GetFormat()).isStencil && !renderingDesc.stencil.descriptor;
+
         if (!ValidateResolveAttachmentDesc(m_Device, depthVal, resolveDstVal, isStencilResolved ? (PlaneBits::DEPTH | PlaneBits::STENCIL) : PlaneBits::DEPTH))
             return;
         if (resolveOp == ResolveOp::AVERAGE)
@@ -849,8 +850,8 @@ NRI_INLINE void CommandBufferVal::BeginRendering(const RenderingDesc& renderingD
     if (depthStencilAttachment && (renderingDesc.depth.resolveDst || renderingDesc.stencil.resolveDst)) {
         const FormatProps& formatProps = GetFormatProps(((const DescriptorVal*)depthStencilAttachment)->GetFormat());
         if (formatProps.isDepth && formatProps.isStencil) {
-            const bool isDepthResolved = renderingDesc.depth.descriptor && renderingDesc.depth.resolveDst;
-            const bool isStencilResolved = renderingDesc.stencil.descriptor ? renderingDesc.stencil.resolveDst != nullptr : isDepthResolved;
+            bool isDepthResolved = renderingDesc.depth.descriptor && renderingDesc.depth.resolveDst;
+            bool isStencilResolved = renderingDesc.stencil.descriptor ? renderingDesc.stencil.resolveDst != nullptr : isDepthResolved;
 
             if (isDepthResolved != isStencilResolved)
                 NRI_RETURN_ON_FAILURE(&m_Device, deviceDesc.resolve.independentDepthStencilNone, ReturnVoid(), "only one of depth and stencil is resolved, but 'resolve.independentDepthStencilNone' is false");

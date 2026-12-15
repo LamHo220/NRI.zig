@@ -53,6 +53,14 @@ Result BufferVK::Create(const BufferDesc& bufferDesc) {
 
     m_Handle = handle;
 
+    // Sparse buffers have an address before any tiles are bound
+    if (m_Desc.usage & BufferUsageBits::SPARSE) {
+        UpdateDeviceAddress();
+        InitializeSparse();
+
+        NRI_RETURN_ON_FAILURE(&m_Device, m_SparseAlignment && (SPARSE_TILE_SIZE % m_SparseAlignment) == 0, Result::UNSUPPORTED, "Sparse buffer blocks (%u bytes) don't divide 'SPARSE_TILE_SIZE'", m_SparseAlignment);
+    }
+
     return Result::SUCCESS;
 }
 
@@ -65,6 +73,11 @@ Result BufferVK::Create(const BufferVKDesc& bufferVKDesc) {
 
     m_Desc.size = bufferVKDesc.size;
     m_Desc.structureStride = bufferVKDesc.structureStride;
+
+    if (bufferVKDesc.vkBufferCreateFlags & VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT) {
+        m_Desc.usage |= BufferUsageBits::SPARSE;
+        InitializeSparse();
+    }
 
     return Result::SUCCESS;
 }
@@ -131,8 +144,8 @@ Result BufferVK::AllocateAndBindMemory(MemoryLocation memoryLocation, float prio
         vk.DestroyBuffer(m_Device, m_Handle, m_Device.GetVkAllocationCallbacks());
         m_Handle = VK_NULL_HANDLE;
 
-        // Use vmaCreateBuffer() so VMA sees the video usage flags before allocating. Generic
-        // vmaAllocateMemory() lacks buffer usage context and can select a block with
+        // Use "vmaCreateBuffer()" so VMA sees the video usage flags before allocating. Generic
+        // "vmaAllocateMemory()" lacks buffer usage context and can select a block with
         // buffer-device-address allocation flags, which video bitstream buffers do not need.
         VmaAllocationCreateInfo allocationCreateInfo = {};
         allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
@@ -234,6 +247,14 @@ Result BufferVK::GetSharedHandle(SharedHandle& sharedHandle) const {
     return m_Device.GetSharedMemoryHandle(m_SharedMemory, m_SharedSize, m_SharedHandle, sharedHandle);
 }
 
+void BufferVK::InitializeSparse() {
+    // Native sparse blocks must divide an NRI tile
+    MemoryDesc memoryDesc = {};
+    GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
+
+    m_SparseAlignment = memoryDesc.alignment;
+}
+
 void BufferVK::UpdateDeviceAddress() {
     if (!m_Device.m_IsSupported.deviceAddress || IsVideoOnly(m_Desc))
         return;
@@ -266,7 +287,7 @@ void BufferVK::GetMemoryDesc(MemoryLocation memoryLocation, MemoryDesc& memoryDe
 
     requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, m_MemoryAlignment);
 
-    // There is no "VK_BUFFER_USAGE" flag for "SCRATCH_BUFFER", thus "vkGetBufferMemoryRequirements" can't return proper alignment. It affects memory "sub-allocation"
+    // Vulkan cannot infer scratch alignment from buffer usage. Honor it explicitly when suballocating
     if (m_Desc.usage & BufferUsageBits::SCRATCH) {
         VkDeviceSize scratchBufferOffset = m_Device.GetDesc().memoryAlignment.scratchBufferOffset;
         requirements.memoryRequirements.alignment = std::max(requirements.memoryRequirements.alignment, scratchBufferOffset);
@@ -314,7 +335,7 @@ NRI_INLINE void* BufferVK::Map(uint64_t offset, uint64_t size) {
     NRI_CHECK(m_MappedMemory, "No CPU access");
 
     if (size == WHOLE_SIZE)
-        size = m_Desc.size;
+        size = m_Desc.size - offset;
 
     m_MappedMemoryRangeSize = size;
     m_MappedMemoryRangeOffset = offset;

@@ -89,7 +89,6 @@ Result CommandBufferD3D11::Create(ID3D11DeviceContext* precreatedContext) {
     m_DeferredContext = nullptr;
     m_Annotation = nullptr;
 
-    // Create deferred context
     ComPtr<ID3D11DeviceContextBest> context = (ID3D11DeviceContextBest*)precreatedContext; // can be immediate
     if (!precreatedContext) {
         HRESULT hr = m_Device->CreateDeferredContext(0, (ID3D11DeviceContext**)&context);
@@ -239,9 +238,11 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc* 
         for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
             const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
 
-            if (clearAttachmentDesc.planes & PlaneBits::COLOR)
-                m_DeferredContext->ClearRenderTargetView(*m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment, &clearAttachmentDesc.value.color.f.x);
-            else {
+            if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
+                const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
+                Color32f color = GetRenderTargetClearColorD3D(attachment.GetFormat(), clearAttachmentDesc.value.color);
+                m_DeferredContext->ClearRenderTargetView(attachment, &color.x);
+            } else {
                 uint32_t clearFlags = 0;
                 if (clearAttachmentDesc.planes & PlaneBits::DEPTH)
                     clearFlags |= D3D11_CLEAR_DEPTH;
@@ -263,9 +264,11 @@ NRI_INLINE void CommandBufferD3D11::ClearAttachments(const ClearAttachmentDesc* 
             for (uint32_t i = 0; i < clearAttachmentDescNum; i++) {
                 const ClearAttachmentDesc& clearAttachmentDesc = clearAttachmentDescs[i];
 
-                if (clearAttachmentDesc.planes & PlaneBits::COLOR)
-                    m_DeferredContext->ClearView(*m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment, &clearAttachmentDesc.value.color.f.x, rectsD3D, rectNum);
-                else
+                if (clearAttachmentDesc.planes & PlaneBits::COLOR) {
+                    const DescriptorD3D11& attachment = *m_RenderTargets[clearAttachmentDesc.colorAttachmentIndex].attachment;
+                    Color32f color = GetRenderTargetClearColorD3D(attachment.GetFormat(), clearAttachmentDesc.value.color);
+                    m_DeferredContext->ClearView(attachment, &color.x, rectsD3D, rectNum);
+                } else
                     NRI_CHECK(false, "Rectangular depth-stencil attachment clears are unsupported");
             }
         } else
@@ -301,13 +304,13 @@ NRI_INLINE void CommandBufferD3D11::BeginRendering(const RenderingDesc& renderin
     if (renderingDesc.stencil.descriptor) // it's safe to do it this way, since there are no "stencil-only" formats
         m_DepthStencil = *(DescriptorD3D11*)renderingDesc.stencil.descriptor;
 
-    // Bind
     m_DeferredContext->OMSetRenderTargets(renderingDesc.colorNum, renderTargets.data(), m_DepthStencil);
 
-    // Clear
     for (uint32_t i = 0; i < renderingDesc.colorNum; i++) {
-        if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR)
-            m_DeferredContext->ClearRenderTargetView(renderTargets[i], &renderingDesc.colors[i].clearValue.color.f.x);
+        if (renderingDesc.colors[i].loadOp == LoadOp::CLEAR) {
+            Color32f color = GetRenderTargetClearColorD3D(m_RenderTargets[i].attachment->GetFormat(), renderingDesc.colors[i].clearValue.color);
+            m_DeferredContext->ClearRenderTargetView(renderTargets[i], &color.x);
+        }
     }
 
     const AttachmentDesc& stencil = renderingDesc.stencil.descriptor ? renderingDesc.stencil : renderingDesc.depth;
@@ -549,9 +552,42 @@ NRI_INLINE void CommandBufferD3D11::CopyBuffer(Buffer& dstBuffer, uint64_t dstOf
     if (size == WHOLE_SIZE)
         size = src.GetDesc().size;
 
+    // With validation enabled, the D3D11 SDK layer can divide by zero when an immediate-context copy spans tiles mapped to the same memory tile.
+    // Split at sparse tile boundaries to avoid the broken access-tracking path while keeping validation enabled
+    const bool isSparseSource = src.GetDesc().usage & BufferUsageBits::SPARSE;
+    const bool isSparseDestination = dst.GetDesc().usage & BufferUsageBits::SPARSE;
+    const bool applyWorkaround = (isSparseSource || isSparseDestination) && (m_DeferredContext->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) && (m_Device->GetCreationFlags() & D3D11_CREATE_DEVICE_DEBUG);
+    if (applyWorkaround) {
+        while (size) {
+            uint64_t copySize = size;
+
+            if (isSparseSource)
+                copySize = std::min(copySize, SPARSE_TILE_SIZE - (srcOffset % SPARSE_TILE_SIZE));
+
+            if (isSparseDestination)
+                copySize = std::min(copySize, SPARSE_TILE_SIZE - (dstOffset % SPARSE_TILE_SIZE));
+
+            D3D11_BOX box = {};
+            box.left = (uint32_t)srcOffset;
+            box.right = (uint32_t)(srcOffset + copySize);
+            box.bottom = 1;
+            box.back = 1;
+            m_DeferredContext->CopySubresourceRegion(dst, 0, (uint32_t)dstOffset, 0, 0, src, 0, &box);
+            srcOffset += copySize;
+            dstOffset += copySize;
+            size -= copySize;
+        }
+
+        return;
+    }
+
     bool isWholeResource = (srcOffset == 0 && dstOffset == 0);
     isWholeResource &= src.GetDesc().size == size;
     isWholeResource &= dst.GetDesc().size == size;
+
+    // With validation enabled, "CopyResource" can crash the D3D11 SDK layer when sparse tiles alias the same memory tile.
+    // Use explicit boxes for sparse buffers; this path also applies when validation is disabled
+    isWholeResource &= !isSparseSource && !isSparseDestination;
 
     if (isWholeResource)
         m_DeferredContext->CopyResource(dst, src);
@@ -638,6 +674,7 @@ NRI_INLINE void CommandBufferD3D11::ReadbackTextureToBuffer(Buffer& dstBuffer, c
     PendingTextureReadbackD3D11 localPendingTextureReadback = {};
     PendingTextureReadbackD3D11* pendingTextureReadback = &localPendingTextureReadback;
     bool isDeferred = m_DeferredContext->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
+
     if (isDeferred) {
         m_PendingTextureReadbacks.push_back({});
         pendingTextureReadback = &m_PendingTextureReadbacks.back();
@@ -730,6 +767,26 @@ NRI_INLINE void CommandBufferD3D11::DispatchIndirect(const Buffer& buffer, uint6
 }
 
 NRI_INLINE void CommandBufferD3D11::Barrier(const BarrierDesc& barrierDesc) {
+    if (m_Device.GetDesc().tiers.sparseResources) {
+        if (barrierDesc.globalNum)
+            m_DeferredContext->TiledResourceBarrier(nullptr, nullptr);
+        else {
+            for (uint32_t i = 0; i < barrierDesc.bufferNum; i++) {
+                const BufferD3D11& buffer = *(BufferD3D11*)barrierDesc.buffers[i].buffer;
+
+                if (buffer.GetDesc().usage & BufferUsageBits::SPARSE)
+                    m_DeferredContext->TiledResourceBarrier(nullptr, (ID3D11Buffer*)buffer);
+            }
+
+            for (uint32_t i = 0; i < barrierDesc.textureNum; i++) {
+                const TextureD3D11& texture = *(TextureD3D11*)barrierDesc.textures[i].texture;
+
+                if (texture.GetDesc().usage & TextureUsageBits::SPARSE)
+                    m_DeferredContext->TiledResourceBarrier(nullptr, (ID3D11Resource*)texture);
+            }
+        }
+    }
+
     uint32_t flags = 0;
 
     for (uint32_t i = 0; i < barrierDesc.globalNum; i++) {

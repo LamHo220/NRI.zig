@@ -140,8 +140,10 @@ private:
     void EndPass();
     void BindVertexBuffers();
     bool SetScissorRect(const Rect& rect);
-    void BindDescriptorSets(BindPoint bindPoint);
+    bool BindDescriptorSets(BindPoint bindPoint);
     void ReleaseTransientObjects();
+    WGPUBuffer CreateTemporaryBuffer(uint64_t size, WGPUBufferUsage usage);
+    bool CheckTextureCopyLayout(Format format, const TextureDataLayoutDesc& layout);
     void ReleaseRootBindGroups();
     void MarkDescriptorSetDirty(BindPoint bindPoint, uint32_t bindGroupIndex);
     void MarkDescriptorSetsDirty(BindPoint bindPoint);
@@ -176,6 +178,7 @@ private:
     ClearStorageBufferPipelineWGPU m_ClearStorageBufferPipeline = {};
     WGPUCommandEncoder m_CommandEncoder = nullptr;
     WGPUCommandBuffer m_CommandBuffer = nullptr;
+    Result m_Result = Result::SUCCESS;
     WGPURenderPassEncoder m_RenderPass = nullptr;
     WGPUComputePassEncoder m_ComputePass = nullptr;
     WGPUTextureView m_RenderDepthStencilView = nullptr;

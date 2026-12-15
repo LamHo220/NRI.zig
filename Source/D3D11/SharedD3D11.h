@@ -37,6 +37,7 @@ struct SwapChainD3D11;
 struct TextureD3D11;
 
 constexpr Dim_t NULL_TEXTURE_REGION_DESC = Dim_t(-1);
+constexpr MemoryType SPARSE_MEMORY_TYPE = 0x100;
 
 enum class DescriptorTypeDX11 : uint8_t {
     // don't change order
@@ -195,8 +196,8 @@ struct BindingState {
         memset(&graphicsStorageDescriptors, 0, sizeof(graphicsStorageDescriptors));
     }
 
-    Vector<SubresourceAndSlot> resources; // max expected size - D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT
-    Vector<SubresourceAndSlot> storages;  // max expected size - D3D11_1_UAV_SLOT_COUNT
+    Vector<SubresourceAndSlot> resources; // max expected size - "D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT"
+    Vector<SubresourceAndSlot> storages;  // max expected size - "D3D11_1_UAV_SLOT_COUNT"
     std::array<ID3D11UnorderedAccessView*, D3D11_1_UAV_SLOT_COUNT> graphicsStorageDescriptors = {};
 };
 

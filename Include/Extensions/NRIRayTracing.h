@@ -97,7 +97,7 @@ NriStruct(MicromapDesc) {
 NriStruct(BindMicromapMemoryDesc) {
     NriPtr(Micromap) micromap;
     NriPtr(Memory) memory;
-    uint64_t offset;
+    uint64_t memoryOffset;
 };
 
 NriStruct(BuildMicromapDesc) {
@@ -111,10 +111,8 @@ NriStruct(BuildMicromapDesc) {
 };
 
 NriStruct(BottomLevelTrianglesMicromapDesc) {
-    // For each triangle in the geometry, the acceleration structure build fetches an index from "indexBuffer".
-    // If an index is the unsigned cast of one of the values from "MicromapSpecialIndex" then that triangle behaves as described for that special value.
-    // Otherwise that triangle uses the micromap information from "micromap" at that index plus "baseTriangle".
-    // If an index buffer is not provided, "1:1" mapping between geometry triangles and micromap triangles is assumed.
+    // The build reads one index per geometry triangle from "indexBuffer". An unsigned "MicromapSpecialIndex" specifies the triangle's behavior directly.
+    // Regular indices select a micromap triangle at "index + baseTriangle". Without an index buffer, triangles map one to one
 
     NriOptional NriPtr(Micromap) micromap;
     NriOptional const NriPtr(Buffer) indexBuffer;
@@ -259,7 +257,7 @@ NriStruct(AccelerationStructureDesc) {
 NriStruct(BindAccelerationStructureMemoryDesc) {
     NriPtr(AccelerationStructure) accelerationStructure;
     NriPtr(Memory) memory;
-    uint64_t offset;
+    uint64_t memoryOffset;
 };
 
 NriStruct(BuildTopLevelAccelerationStructureDesc) {

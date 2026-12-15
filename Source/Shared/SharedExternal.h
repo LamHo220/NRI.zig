@@ -42,6 +42,7 @@ typedef uint32_t DXGI_FORMAT;
 #include "Extensions/NRILowLatency.h"
 #include "Extensions/NRIMeshShader.h"
 #include "Extensions/NRIRayTracing.h"
+#include "Extensions/NRISparse.h"
 #include "Extensions/NRIStreamer.h"
 #include "Extensions/NRISwapChain.h"
 #include "Extensions/NRIUpscaler.h"
@@ -225,8 +226,7 @@ struct ComPtr {
     }
 
     inline T** operator&() {
-        // The assert on operator& usually indicates a bug. Could be a potential memory leak.
-        // If this really what is needed, however, use GetInterface() explicitly.
+        // Overwriting a live pointer would leak its reference. Use "GetInterface()" for direct access
         assert(m_ComPtr == nullptr);
         return &m_ComPtr;
     }
@@ -677,6 +677,19 @@ static inline bool IsStencilReadOnly(Layout layout) {
     return layout == Layout::DEPTH_STENCIL_READONLY || layout == Layout::DEPTH_ATTACHMENT_STENCIL_READONLY;
 }
 
+// D3D render target clears take numeric floats even for integer formats
+static inline Color32f GetRenderTargetClearColorD3D(Format format, const Color& color) {
+    const FormatProps& formatProps = GetFormatProps(format);
+
+    if (!formatProps.isInteger)
+        return color.f;
+
+    if (formatProps.isSigned)
+        return {(float)color.i.x, (float)color.i.y, (float)color.i.z, (float)color.i.w};
+
+    return {(float)color.ui.x, (float)color.ui.y, (float)color.ui.z, (float)color.ui.w};
+}
+
 constexpr std::array<Layout, (size_t)TextureView::MAX_NUM> g_TextureViewLayouts = {
     Layout::SHADER_RESOURCE,          // TEXTURE
     Layout::SHADER_RESOURCE,          // TEXTURE_ARRAY
@@ -717,9 +730,8 @@ static inline Layout GetTextureViewLayout(const TextureViewDesc& desc) {
 
     const FormatProps& formatProps = GetFormatProps(desc.format);
     if (formatProps.isDepth || formatProps.isStencil) {
-        const bool depthReadOnly = desc.planes != PlaneBits::ALL && !(desc.planes & PlaneBits::DEPTH);
-        const bool stencilReadOnly = desc.planes != PlaneBits::ALL && !(desc.planes & PlaneBits::STENCIL);
-
+        bool depthReadOnly = desc.planes != PlaneBits::ALL && !(desc.planes & PlaneBits::DEPTH);
+        bool stencilReadOnly = desc.planes != PlaneBits::ALL && !(desc.planes & PlaneBits::STENCIL);
         if (depthReadOnly && stencilReadOnly)
             layout = Layout::DEPTH_STENCIL_READONLY;
         else if (depthReadOnly)
@@ -817,7 +829,7 @@ static inline QueueType TrySelectPreferredQueueType(const QueueFamilyProps& prop
     const uint32_t queueCountScore = QUEUE_COUNT_WEIGHT * std::min(props.queueCount, QUEUE_COUNT_CAP);
 
     { // Prefer graphics+compute, then more queues, then other features
-        // VK permits transfer commands on graphics queues without "VK_QUEUE_TRANSFER_BIT". Scoring "props.copy" would reward an optional reported bit, not additional copy capability
+        // Graphics queues support transfers even if Vulkan omits "VK_QUEUE_TRANSFER_BIT"
         size_t index = (size_t)QueueType::GRAPHICS;
         uint32_t score = ((props.graphics ? MAJOR_SCORE : 0)
             + (props.compute ? PREFERENCE_SCORE : 0)

@@ -1,5 +1,31 @@
 // © 2021 NVIDIA Corporation
 
+// Vulkan headers 1.4.370+ removed this provisional extension, but MoltenVK still exposes its original ABI
+#if defined(__APPLE__) && !defined(VK_KHR_portability_subset)
+#    define VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME "VK_KHR_portability_subset"
+#    define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR ((VkStructureType)1000163000)
+
+struct VkPhysicalDevicePortabilitySubsetFeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 constantAlphaColorBlendFactors;
+    VkBool32 events;
+    VkBool32 imageViewFormatReinterpretation;
+    VkBool32 imageViewFormatSwizzle;
+    VkBool32 imageView2DOn3DImage;
+    VkBool32 multisampleArrayImage;
+    VkBool32 mutableComparisonSamplers;
+    VkBool32 pointPolygons;
+    VkBool32 samplerMipLodBias;
+    VkBool32 separateStencilMaskRef;
+    VkBool32 shaderSampleRateInterpolationFunctions;
+    VkBool32 tessellationIsolines;
+    VkBool32 tessellationPointMode;
+    VkBool32 triangleFans;
+    VkBool32 vertexAttributeAccessBeyondStride;
+};
+#endif
+
 #ifdef VK_USE_PLATFORM_WIN32_KHR
 // VK exports one NT handle per object and handle type: a repeated export returns the same handle, which the first "CloseHandle" closes
 // for everyone (VUID-VkMemoryGetWin32HandleInfoKHR-handleType-00663, VUID-VkSemaphoreGetWin32HandleInfoKHR-handleType-01127).
@@ -73,7 +99,7 @@ static inline uint8_t GetMemoryTypeScore(MemoryLocation memoryLocation, VkMemory
         case MemoryLocation::HOST_UPLOAD:
             return !isDeviceLocal * 4 + isHostCoherent * 2 + !isHostCached;
         case MemoryLocation::HOST_READBACK:
-            // TODO: Cached noncoherent memory can perform better; benchmark the coherence preference
+            // TODO: benchmark cached noncoherent memory before preferring coherent memory
             return !isDeviceLocal * 4 + isHostCached * 2 + isHostCoherent;
         default:
             return 0;
@@ -474,7 +500,7 @@ VkResult DeviceVK::CreateVma() {
     allocatorCreateInfo.instance = m_Instance;
     allocatorCreateInfo.pVulkanFunctions = &vulkanFunctions;
     allocatorCreateInfo.pAllocationCallbacks = m_AllocationCallbackPtr;
-    allocatorCreateInfo.preferredLargeHeapBlockSize = 0; // = VMA_DEFAULT_LARGE_HEAP_BLOCK_SIZE
+    allocatorCreateInfo.preferredLargeHeapBlockSize = 0; // = "VMA_DEFAULT_LARGE_HEAP_BLOCK_SIZE"
 
     allocatorCreateInfo.flags = 0;
     if (m_IsSupported.memoryBudget)
@@ -844,6 +870,12 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
     m_VK.GetPhysicalDeviceQueueFamilyProperties2(m_PhysicalDevice, &familyNum, familyProps2);
 
+    // Track which queue families can bind sparse memory
+    for (uint32_t i = 0; i < familyNum && i < 64; i++) {
+        if (familyProps2[i].queueFamilyProperties.queueFlags & VK_QUEUE_SPARSE_BINDING_BIT)
+            m_SparseBindingFamilyMask |= 1ull << i;
+    }
+
     // Queue family indices
     std::array<uint32_t, (size_t)QueueType::MAX_NUM> queueFamilyIndices = {};
     queueFamilyIndices.fill(INVALID_FAMILY_INDEX);
@@ -1016,7 +1048,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     if (desc.deviceLostInfoLevel != DeviceLostInfoLevel::NONE && IsExtensionSupported(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, desiredDeviceExts))
         PNEXTCHAIN_APPEND_STRUCT(DeviceFaultFeatures);
 
-    const bool unknownFeatures = isWrapper && descVK.unknownFeatures;
+    bool unknownFeatures = isWrapper && descVK.unknownFeatures;
+
     if (unknownFeatures) {
         VkPhysicalDeviceFeatures2 coreFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         m_VK.GetPhysicalDeviceFeatures2(m_PhysicalDevice, &coreFeatures);
@@ -1625,6 +1658,68 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.tiers.resourceBinding = features12.descriptorBindingPartiallyBound ? 2 : 0;
         m_Desc.tiers.memory = 1;
 
+        // Require standard block shapes so NRI tiles match across backends
+        const VkPhysicalDeviceSparseProperties& sparseProps = props.properties.sparseProperties;
+
+        if (!unknownFeatures && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::GRAPHICS]) && features.features.sparseBinding && features.features.sparseResidencyBuffer && features.features.sparseResidencyImage2D && features.features.sparseResidencyAliased && sparseProps.residencyStandard2DBlockShape)
+            m_Desc.tiers.sparseResources = 1;
+
+        if ((m_Desc.tiers.sparseResources == 1) && sparseProps.residencyNonResidentStrict && features.features.shaderResourceResidency && features.features.shaderResourceMinLod)
+            m_Desc.tiers.sparseResources = 2;
+
+        if ((m_Desc.tiers.sparseResources == 2) && features.features.sparseResidencyImage3D && sparseProps.residencyStandard3DBlockShape)
+            m_Desc.tiers.sparseResources = 3;
+
+        // Probe RGBA8 for per-layer mip tails; creation checks each texture's actual layout
+        if (m_Desc.tiers.sparseResources == 3) {
+            TextureDesc textureDesc = {};
+            textureDesc.type = TextureType::TEXTURE_2D;
+            textureDesc.usage = TextureUsageBits::SPARSE | TextureUsageBits::SHADER_RESOURCE;
+            textureDesc.format = Format::RGBA8_UNORM;
+            textureDesc.width = 1;
+            textureDesc.layerNum = 2;
+
+            VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            FillCreateInfo(FixTextureDesc(textureDesc), createInfo);
+
+            VkPhysicalDeviceSparseImageFormatInfo2 sparseInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SPARSE_IMAGE_FORMAT_INFO_2};
+            sparseInfo.format = createInfo.format;
+            sparseInfo.type = createInfo.imageType;
+            sparseInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+            sparseInfo.usage = createInfo.usage;
+            sparseInfo.tiling = createInfo.tiling;
+
+            VkSparseImageFormatProperties2 sparseFormatProps = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_FORMAT_PROPERTIES_2};
+            uint32_t sparseFormatPropNum = 0;
+
+            if (IsSparseTextureSupported(FixTextureDesc(textureDesc))) {
+                sparseFormatPropNum = 1;
+                m_VK.GetPhysicalDeviceSparseImageFormatProperties2(m_PhysicalDevice, &sparseInfo, &sparseFormatPropNum, &sparseFormatProps);
+            }
+
+            if (sparseFormatPropNum && !(sparseFormatProps.properties.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT))
+                m_Desc.tiers.sparseResources = 4;
+        }
+
+        // Buffer blocks must divide the fixed NRI tile size
+        if (m_Desc.tiers.sparseResources) {
+            BufferDesc bufferDesc = {};
+            bufferDesc.size = SPARSE_TILE_SIZE;
+            bufferDesc.usage = BufferUsageBits::SPARSE;
+
+            BufferVK buffer(*this);
+            MemoryDesc memoryDesc = {};
+
+            if (buffer.Create(bufferDesc) == Result::SUCCESS)
+                buffer.GetMemoryDesc(MemoryLocation::DEVICE, memoryDesc);
+
+            if (!memoryDesc.alignment || (SPARSE_TILE_SIZE % memoryDesc.alignment) != 0)
+                m_Desc.tiers.sparseResources = 0;
+        }
+
+        m_Desc.features.sparseBindingOnCompute = m_Desc.tiers.sparseResources && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::COMPUTE]);
+        m_Desc.features.sparseBindingOnCopy = m_Desc.tiers.sparseResources && IsSparseBindingFamily(queueFamilyIndices[(size_t)QueueType::COPY]);
+
         m_Desc.features.swapChain = IsExtensionSupported(VK_KHR_SWAPCHAIN_EXTENSION_NAME, desiredDeviceExts);
         m_Desc.features.presentFromCompute = true;
         m_Desc.features.waitableSwapChain = m_Desc.features.swapChain != 0 && PresentId2Features.presentId2 != 0 && PresentWait2Features.presentWait2 != 0;
@@ -1761,10 +1856,10 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.shaderFeatures.nativeF16 = features12.shaderFloat16;
         m_Desc.shaderFeatures.nativeI64 = features.features.shaderInt64;
         m_Desc.shaderFeatures.nativeF64 = features.features.shaderFloat64;
-        m_Desc.shaderFeatures.atomicsF16 = (ShaderAtomicFloat2Features.shaderBufferFloat16Atomics || ShaderAtomicFloat2Features.shaderSharedFloat16Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsF32 = (ShaderAtomicFloatFeatures.shaderBufferFloat32Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat32Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsI64 = (features12.shaderBufferInt64Atomics || features12.shaderSharedInt64Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsF64 = (ShaderAtomicFloatFeatures.shaderBufferFloat64Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat64Atomics) ? true : false;
+        m_Desc.shaderFeatures.atomicsF16 = ShaderAtomicFloat2Features.shaderBufferFloat16Atomics || ShaderAtomicFloat2Features.shaderSharedFloat16Atomics;
+        m_Desc.shaderFeatures.atomicsF32 = ShaderAtomicFloatFeatures.shaderBufferFloat32Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat32Atomics;
+        m_Desc.shaderFeatures.atomicsI64 = features12.shaderBufferInt64Atomics || features12.shaderSharedInt64Atomics;
+        m_Desc.shaderFeatures.atomicsF64 = ShaderAtomicFloatFeatures.shaderBufferFloat64Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat64Atomics;
 
         m_Desc.shaderFeatures.storageReadWithoutFormat = features.features.shaderStorageImageReadWithoutFormat;
         m_Desc.shaderFeatures.storageWriteWithoutFormat = features.features.shaderStorageImageWriteWithoutFormat;
@@ -1779,7 +1874,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.shaderFeatures.viewportIndex = features12.shaderOutputViewportIndex;
         m_Desc.shaderFeatures.layerIndex = features12.shaderOutputLayer;
         m_Desc.shaderFeatures.unnormalizedCoordinates = true;
-        m_Desc.shaderFeatures.clock = (ShaderClockFeatures.shaderDeviceClock || ShaderClockFeatures.shaderSubgroupClock) ? true : false;
+        m_Desc.shaderFeatures.clock = ShaderClockFeatures.shaderDeviceClock || ShaderClockFeatures.shaderSubgroupClock;
         m_Desc.shaderFeatures.rasterizedOrderedView = FragmentShaderInterlockFeatures.fragmentShaderPixelInterlock != 0 && FragmentShaderInterlockFeatures.fragmentShaderSampleInterlock != 0;
         m_Desc.shaderFeatures.barycentric = FragmentShaderBarycentricFeatures.fragmentShaderBarycentric;
         m_Desc.shaderFeatures.rayTracingPositionFetch = RayTracingPositionFetchFeatures.rayTracingPositionFetch;
@@ -1822,7 +1917,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 }
 
 void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& info) const {
-    info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; // should be already set
+    info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = bufferDesc.size;
     info.usage = GetBufferUsageFlags(bufferDesc, m_IsSupported.deviceAddress);
     info.sharingMode = m_NumActiveFamilyIndices <= 1 ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
@@ -1831,6 +1926,9 @@ void DeviceVK::FillCreateInfo(const BufferDesc& bufferDesc, VkBufferCreateInfo& 
 
     if (m_IsSupported.videoMaintenance1 && (bufferDesc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE)))
         info.flags |= VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
+
+    if (bufferDesc.usage & BufferUsageBits::SPARSE)
+        info.flags |= VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT | VK_BUFFER_CREATE_SPARSE_ALIASED_BIT;
 }
 
 void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo& info) const {
@@ -1843,19 +1941,25 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
 
     if (!hasVideoUsage && formatProps.blockWidth > 1 && (textureDesc.usage & TextureUsageBits::SHADER_RESOURCE_STORAGE))
         flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT; // format can be used to create a view with an uncompressed format (1 texel covers 1 block)
+
     if (textureDesc.layerNum >= 6 && textureDesc.width == textureDesc.height)
         flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT; // allow cube maps
-    if (textureDesc.type == TextureType::TEXTURE_3D && m_IsSupported.imageView2DOn3D)
-        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT; // allow 3D demotion to a set of layers // TODO: hook up "VK_EXT_image_2d_view_of_3d"?
+
+    if (textureDesc.type == TextureType::TEXTURE_3D && m_IsSupported.imageView2DOn3D && !(textureDesc.usage & TextureUsageBits::SPARSE))
+        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT; // allow 3D demotion to a set of layers (not allowed with sparse binding) // TODO: hook up "VK_EXT_image_2d_view_of_3d"?
+
     if (m_Desc.tiers.sampleLocations && formatProps.isDepth)
         flags |= VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
 
+    if (textureDesc.usage & TextureUsageBits::SPARSE)
+        flags |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT;
+
     const VkImageUsageFlags usage = GetImageUsageFlags(textureDesc.usage);
-    const bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
+    bool hasVideoDpbUsage = (usage & (VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR | VK_IMAGE_USAGE_VIDEO_ENCODE_DPB_BIT_KHR)) != 0;
     if (hasVideoUsage && !hasVideoDpbUsage)
         flags |= VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR;
 
-    info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; // should be already set
+    info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.flags = flags;
     info.imageType = ::GetImageType(textureDesc.type);
     info.format = ::GetVkFormat(textureDesc.format, true);
@@ -1872,12 +1976,12 @@ void DeviceVK::FillCreateInfo(const TextureDesc& textureDesc, VkImageCreateInfo&
     info.sharingMode = (m_NumActiveFamilyIndices <= 1 || textureDesc.sharingMode == SharingMode::EXCLUSIVE) ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT;
     info.queueFamilyIndexCount = m_NumActiveFamilyIndices;
     info.pQueueFamilyIndices = m_ActiveQueueFamilyIndices.data();
-    info.initialLayout = IsMemoryZeroInitializationEnabled() ? VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT : VK_IMAGE_LAYOUT_UNDEFINED;
+    info.initialLayout = (IsMemoryZeroInitializationEnabled() && !(textureDesc.usage & TextureUsageBits::SPARSE)) ? VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT : VK_IMAGE_LAYOUT_UNDEFINED; // newly bound tiles hold undefined data
 }
 
 void DeviceVK::AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCreateInfo& info, VideoResourceProfileListVK& videoProfiles) const {
-    const bool isVideoDecode = (textureDesc.usage & TextureUsageBits::VIDEO_DECODE) != 0;
-    const bool isVideoEncode = (textureDesc.usage & TextureUsageBits::VIDEO_ENCODE) != 0;
+    bool isVideoDecode = (textureDesc.usage & TextureUsageBits::VIDEO_DECODE) != 0;
+    bool isVideoEncode = (textureDesc.usage & TextureUsageBits::VIDEO_ENCODE) != 0;
 
     if (!isVideoDecode && !isVideoEncode)
         return;
@@ -1891,7 +1995,7 @@ void DeviceVK::AppendVideoProfileList(const TextureDesc& textureDesc, VkImageCre
 }
 
 void DeviceVK::FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInfo& info, VkSamplerReductionModeCreateInfo& reductionModeInfo, VkSamplerCustomBorderColorCreateInfoEXT& borderColorInfo) const {
-    info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; // should be already set
+    info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     info.magFilter = GetFilter(samplerDesc.filters.mag);
     info.minFilter = GetFilter(samplerDesc.filters.min);
     info.mipmapMode = GetSamplerMipmapMode(samplerDesc.filters.mip);
@@ -1908,14 +2012,14 @@ void DeviceVK::FillCreateInfo(const SamplerDesc& samplerDesc, VkSamplerCreateInf
     info.unnormalizedCoordinates = samplerDesc.unnormalizedCoordinates ? VK_TRUE : VK_FALSE;
     PNEXTCHAIN_DECLARE(info.pNext);
 
-    reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO}; // should be already set
+    reductionModeInfo = {VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO};
     if (m_Desc.features.filterOpMinMax) {
         reductionModeInfo.reductionMode = GetFilterExt(samplerDesc.filters.op);
 
         PNEXTCHAIN_APPEND_STRUCT(reductionModeInfo);
     }
 
-    borderColorInfo = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT}; // should be already set
+    borderColorInfo = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
     const Color& borderColor = samplerDesc.borderColor;
     if (borderColor.ui.x == 0 && borderColor.ui.y == 0 && borderColor.ui.z == 0 && borderColor.ui.w == 0)
         info.borderColor = samplerDesc.isInteger ? VK_BORDER_COLOR_INT_TRANSPARENT_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
@@ -2014,7 +2118,7 @@ bool DeviceVK::GetMemoryDesc(MemoryLocation memoryLocation, const VkMemoryRequir
         if ((flags & requiredFlags) != requiredFlags)
             continue;
 
-        // TODO: Exclude DEVICE_COHERENT_BIT_AMD types when deviceCoherentMemory is disabled; scoring can override Vulkan's ordering that places AMD device-coherent/uncached types last
+        // TODO: exclude "DEVICE_COHERENT_BIT_AMD" types when deviceCoherentMemory is disabled; scoring can override Vulkan's ordering that places AMD device-coherent/uncached types last
         const uint8_t score = GetMemoryTypeScore(memoryLocation, flags);
         if (memoryTypeIndex == UINT32_MAX || score > bestScore) {
             memoryTypeIndex = i;
@@ -2157,7 +2261,7 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     m_InstanceVersion = appInfo.apiVersion;
 
     const VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
-        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT, // TODO: add VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT?
+        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT, // TODO: add "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"?
     };
 
     VkInstanceCreateInfo instanceCreateInfo = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -2333,6 +2437,7 @@ Result DeviceVK::ResolveInstanceDispatchTable(const Vector<const char*>& desired
     GET_INSTANCE_FUNC(GetDeviceGroupPeerMemoryFeatures);
     GET_INSTANCE_FUNC(GetPhysicalDeviceFormatProperties2);
     GET_INSTANCE_FUNC(GetPhysicalDeviceImageFormatProperties2);
+    GET_INSTANCE_FUNC(GetPhysicalDeviceSparseImageFormatProperties2);
     GET_INSTANCE_FUNC(GetPhysicalDeviceExternalBufferProperties);
     GET_INSTANCE_FUNC(GetPhysicalDeviceExternalSemaphoreProperties);
     GET_INSTANCE_FUNC(CreateDevice);
@@ -2425,6 +2530,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
     GET_DEVICE_CORE_FUNC(InvalidateMappedMemoryRanges);
     GET_DEVICE_CORE_FUNC(QueueSubmit);
     GET_DEVICE_CORE_FUNC(QueueWaitIdle);
+    GET_DEVICE_CORE_FUNC(QueueBindSparse);
     GET_DEVICE_CORE_FUNC(ResetCommandPool);
     GET_DEVICE_CORE_FUNC(ResetDescriptorPool);
     GET_DEVICE_CORE_FUNC(AllocateCommandBuffers);
@@ -2472,6 +2578,7 @@ Result DeviceVK::ResolveDispatchTable(const Vector<const char*>& desiredDeviceEx
     GET_DEVICE_CORE_FUNC(BindImageMemory2);
     GET_DEVICE_CORE_FUNC(GetBufferMemoryRequirements2);
     GET_DEVICE_CORE_FUNC(GetImageMemoryRequirements2);
+    GET_DEVICE_CORE_FUNC(GetImageSparseMemoryRequirements2);
 
     // v1.2
     GET_DEVICE_CORE_FUNC(CreateRenderPass2);
@@ -3918,7 +4025,7 @@ NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBuf
         info = {VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO};
         info.buffer = bufferVK.GetHandle();
         info.memory = memoryVK.GetHandle();
-        info.memoryOffset = memoryVK.GetOffset() + bindBufferMemoryDesc.offset;
+        info.memoryOffset = memoryVK.GetOffset() + bindBufferMemoryDesc.memoryOffset;
     }
 
     VkResult vkResult = m_VK.BindBufferMemory2(m_Device, bindBufferMemoryDescNum, infos);
@@ -3930,7 +4037,7 @@ NRI_INLINE Result DeviceVK::BindBufferMemory(const BindBufferMemoryDesc* bindBuf
         BufferVK& bufferVK = *(BufferVK*)bindBufferMemoryDesc.buffer;
         MemoryVK& memoryVK = *(MemoryVK*)bindBufferMemoryDesc.memory;
 
-        bufferVK.BindMemory(memoryVK, bindBufferMemoryDesc.offset, false);
+        bufferVK.BindMemory(memoryVK, bindBufferMemoryDesc.memoryOffset, false);
     }
 
     return Result::SUCCESS;
@@ -3952,7 +4059,7 @@ NRI_INLINE Result DeviceVK::BindTextureMemory(const BindTextureMemoryDesc* bindT
         info = {VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO};
         info.image = textureVK.GetHandle();
         info.memory = memoryVK.GetHandle();
-        info.memoryOffset = memoryVK.GetOffset() + bindTextureMemoryDesc.offset;
+        info.memoryOffset = memoryVK.GetOffset() + bindTextureMemoryDesc.memoryOffset;
     }
 
     VkResult vkResult = m_VK.BindImageMemory2(m_Device, bindTextureMemoryDescNum, infos);
@@ -3972,7 +4079,7 @@ NRI_INLINE Result DeviceVK::BindAccelerationStructureMemory(const BindAccelerati
         desc = {};
         desc.buffer = (Buffer*)accelerationStructureVK.GetBuffer();
         desc.memory = bindAccelerationStructureMemoryDesc.memory;
-        desc.offset = bindAccelerationStructureMemoryDesc.offset;
+        desc.memoryOffset = bindAccelerationStructureMemoryDesc.memoryOffset;
     }
 
     Result result = BindBufferMemory(bufferMemoryBindingDescs, bindAccelerationStructureMemoryDescNum);
@@ -3998,7 +4105,7 @@ NRI_INLINE Result DeviceVK::BindMicromapMemory(const BindMicromapMemoryDesc* bin
         desc = {};
         desc.buffer = (Buffer*)micromapVK.GetBuffer();
         desc.memory = bindMicromapMemoryDesc.memory;
-        desc.offset = bindMicromapMemoryDesc.offset;
+        desc.memoryOffset = bindMicromapMemoryDesc.memoryOffset;
     }
 
     Result result = BindBufferMemory(bindBufferMemoryDescs, bindMicromapMemoryDescNum);
@@ -4053,7 +4160,7 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
 
     // Integer color formats can be resolved only with "SAMPLE_ZERO", which "vkCmdResolveImage" guarantees only with "maintenance10" and
     // legacy render passes can't express (no resolve modes for color)
-    const bool isSampleZeroColorResolveSupported = m_IsSupported.maintenance10 && m_IsSupported.dynamicRendering;
+    bool isSampleZeroColorResolveSupported = m_IsSupported.maintenance10 && m_IsSupported.dynamicRendering;
     if ((supportBits & FormatSupportBits::COLOR_ATTACHMENT) && (!formatProps.isInteger || isSampleZeroColorResolveSupported))
         supportBits |= FormatSupportBits::MULTISAMPLE_RESOLVE;
     if ((supportBits & FormatSupportBits::DEPTH_STENCIL_ATTACHMENT) && m_IsSupported.maintenance10)
@@ -4086,10 +4193,82 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
         supportBits |= FormatSupportBits::MULTISAMPLE_2X;
     if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_4_BIT)
         supportBits |= FormatSupportBits::MULTISAMPLE_4X;
+
     if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_8_BIT)
         supportBits |= FormatSupportBits::MULTISAMPLE_8X;
 
+    // Sparse depth-stencil textures are not exposed
+    if (m_Desc.tiers.sparseResources && (supportBits & FormatSupportBits::TEXTURE) && !formatProps.isDepth && !formatProps.isStencil) {
+        TextureDesc textureDesc = {};
+        textureDesc.type = TextureType::TEXTURE_2D;
+        textureDesc.usage = TextureUsageBits::SPARSE | TextureUsageBits::SHADER_RESOURCE;
+        textureDesc.format = format;
+        textureDesc.width = 1;
+
+        if (IsSparseTextureSupported(FixTextureDesc(textureDesc)))
+            supportBits |= FormatSupportBits::SPARSE;
+
+        textureDesc.type = TextureType::TEXTURE_3D;
+
+        if (m_Desc.tiers.sparseResources >= 3 && IsSparseTextureSupported(FixTextureDesc(textureDesc)))
+            supportBits |= FormatSupportBits::SPARSE_3D;
+    }
+
     return supportBits;
+}
+
+bool DeviceVK::IsSparseTextureSupported(const TextureDesc& textureDesc) const {
+    VkImageCreateInfo createInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    FillCreateInfo(textureDesc, createInfo);
+
+    // Check the image format and dimensions
+    VkPhysicalDeviceImageFormatInfo2 imageInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+    imageInfo.format = createInfo.format;
+    imageInfo.type = createInfo.imageType;
+    imageInfo.tiling = createInfo.tiling;
+    imageInfo.usage = createInfo.usage;
+    imageInfo.flags = createInfo.flags;
+
+    VkImageFormatProperties2 imageProps = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+    VkResult vkResult = m_VK.GetPhysicalDeviceImageFormatProperties2(m_PhysicalDevice, &imageInfo, &imageProps);
+
+    const VkImageFormatProperties& limits = imageProps.imageFormatProperties;
+
+    if (vkResult != VK_SUCCESS || !(limits.sampleCounts & VK_SAMPLE_COUNT_1_BIT))
+        return false;
+
+    if ((createInfo.mipLevels > limits.maxMipLevels) || (createInfo.arrayLayers > limits.maxArrayLayers))
+        return false;
+
+    if ((createInfo.extent.width > limits.maxExtent.width) || (createInfo.extent.height > limits.maxExtent.height) || (createInfo.extent.depth > limits.maxExtent.depth))
+        return false;
+
+    // NRI requires standard color blocks and does not expose sparse metadata
+    VkPhysicalDeviceSparseImageFormatInfo2 sparseInfo = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SPARSE_IMAGE_FORMAT_INFO_2};
+    sparseInfo.format = createInfo.format;
+    sparseInfo.type = createInfo.imageType;
+    sparseInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    sparseInfo.usage = createInfo.usage;
+    sparseInfo.tiling = createInfo.tiling;
+
+    std::array<VkSparseImageFormatProperties2, 4> sparseProps = {};
+
+    for (VkSparseImageFormatProperties2& props : sparseProps)
+        props = {VK_STRUCTURE_TYPE_SPARSE_IMAGE_FORMAT_PROPERTIES_2};
+
+    uint32_t sparsePropNum = (uint32_t)sparseProps.size();
+    m_VK.GetPhysicalDeviceSparseImageFormatProperties2(m_PhysicalDevice, &sparseInfo, &sparsePropNum, sparseProps.data());
+
+    bool hasColor = false;
+    bool hasUnsupported = false;
+
+    for (uint32_t i = 0; i < sparsePropNum; i++) {
+        const VkSparseImageFormatProperties& props = sparseProps[i].properties;
+        hasColor |= (props.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+        hasUnsupported |= (props.aspectMask & VK_IMAGE_ASPECT_METADATA_BIT) || (props.flags & VK_SPARSE_IMAGE_FORMAT_NONSTANDARD_BLOCK_SIZE_BIT);
+    }
+
+    return hasColor && !hasUnsupported;
 }
 
 #undef UPDATE_TEXTURE_SUPPORT_BITS
@@ -4114,7 +4293,6 @@ NRI_INLINE Result DeviceVK::QueryVideoMemoryInfo(MemoryLocation memoryLocation, 
     for (uint32_t i = 0; i < GetCountOf(budgetProps.heapBudget); i++) {
         VkDeviceSize size = budgetProps.heapBudget[i];
         bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-
         if (size && state == isLocal)
             videoMemoryInfo.budgetSize += size;
     }
@@ -4122,7 +4300,6 @@ NRI_INLINE Result DeviceVK::QueryVideoMemoryInfo(MemoryLocation memoryLocation, 
     for (uint32_t i = 0; i < GetCountOf(budgetProps.heapUsage); i++) {
         VkDeviceSize size = budgetProps.heapUsage[i];
         bool state = m_MemoryProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-
         if (size && state == isLocal)
             videoMemoryInfo.usageSize += size;
     }

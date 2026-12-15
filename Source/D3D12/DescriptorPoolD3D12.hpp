@@ -126,7 +126,6 @@ NRI_INLINE Result DescriptorPoolD3D12::AllocateDescriptorSets(const PipelineLayo
             }
         }
 
-        // Create descriptor set
         DescriptorSetD3D12* descriptorSet = &m_DescriptorSets[m_DescriptorSetNum++];
         descriptorSet->Create(this, &descriptorSetMapping, heapOffsets);
 
