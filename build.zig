@@ -43,7 +43,7 @@ pub fn build(b: *Build) !void {
     const optimize = b.standardOptimizeOption(.{});
 
     const requested = b.option(Backend, "backend", "Graphics backend (default: platform)") orelse .auto;
-    const backend = resolveBackend(requested, target.result.os.tag);
+    const backend = resolveBackend(requested, target);
     const windows = target.result.os.tag == .windows;
 
     const config: Config = .{
@@ -53,7 +53,7 @@ pub fn build(b: *Build) !void {
         .debug_names = b.option(bool, "debug_names", "Enable debug names and annotations") orelse true,
         .agility_sdk = b.option(bool, "agility_sdk", "Use the Agility SDK for D3D12") orelse (backend == .d3d12 and windows),
         .metal_shader_converter = b.option(bool, "metal_shader_converter", "Convert DXIL to Metal IR") orelse false,
-        .xlib = b.option(bool, "xlib", "Enable the Xlib Vulkan surface") orelse true,
+        .xlib = b.option(bool, "xlib", "Enable the Xlib Vulkan surface") orelse (target.result.os.tag == .linux and !target.result.abi.isAndroid()),
         .wayland = b.option(bool, "wayland", "Enable the Wayland Vulkan surface") orelse false,
         .vulkan_sdk = b.option([]const u8, "vulkan_sdk", "Path to the Vulkan SDK (default: VULKAN_SDK or VK_SDK_PATH)"),
         .vma_path = b.option([]const u8, "vma_path", "Override path to VMA include directory containing vk_mem_alloc.h"),
@@ -78,9 +78,10 @@ pub fn build(b: *Build) !void {
     if (agility) |sdk| installAgilitySdk(b, sdk, lib);
 }
 
-fn resolveBackend(requested: Backend, os: std.Target.Os.Tag) Backend {
+fn resolveBackend(requested: Backend, target: Target) Backend {
     if (requested != .auto) return requested;
-    return switch (os) {
+    if (target.result.abi.isAndroid()) return .vk;
+    return switch (target.result.os.tag) {
         .windows => .d3d12,
         .macos => .metal,
         .linux => .vk,
@@ -211,7 +212,7 @@ fn resolveVulkanSdk(b: *Build, override: ?[]const u8) []const u8 {
         @panic("VULKAN_SDK or VK_SDK_PATH is not set (or pass -Dvulkan_sdk)");
 }
 
-fn resolveVmaInclude(b: *Build, target: Target, config: Config) ![]const u8 {
+fn resolveVmaInclude(b: *Build, config: Config) ![]const u8 {
     if (config.vma_path) |vma_path| {
         const sub_inc = try std.fs.path.join(b.allocator, &.{ vma_path, "include" });
         const sub_header = try std.fs.path.join(b.allocator, &.{ sub_inc, "vk_mem_alloc.h" });
@@ -221,7 +222,7 @@ fn resolveVmaInclude(b: *Build, target: Target, config: Config) ![]const u8 {
         return vma_path;
     }
     const sdk = resolveVulkanSdk(b, config.vulkan_sdk);
-    const inc_dir = if (target.result.os.tag == .windows) "Include" else "include";
+    const inc_dir = if (b.graph.host.result.os.tag == .windows) "Include" else "include";
     return try std.fs.path.join(b.allocator, &.{ sdk, inc_dir, "vma" });
 }
 
@@ -229,7 +230,7 @@ fn addVulkan(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]co
     const headers = try b.dependencyLazy("vulkan_headers", .{});
 
     mod.addIncludePath(headers.path("include"));
-    mod.addIncludePath(.{ .cwd_relative = try resolveVmaInclude(b, target, config) });
+    mod.addIncludePath(.{ .cwd_relative = try resolveVmaInclude(b, config) });
     mod.addCMacro("NRI_ENABLE_VK_SUPPORT", "1");
 
     switch (target.result.os.tag) {
@@ -246,17 +247,22 @@ fn addVulkan(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]co
             mod.linkSystemLibrary("vulkan", .{ .needed = true });
         },
         .linux => {
-            if (config.xlib) {
-                mod.addCMacro("NRI_ENABLE_XLIB_SUPPORT", "1");
-                mod.addCMacro("VK_USE_PLATFORM_XLIB_KHR", "1");
+            if (target.result.abi.isAndroid()) {
+                mod.addCMacro("VK_USE_PLATFORM_ANDROID_KHR", "1");
+                mod.linkSystemLibrary("vulkan", .{ .needed = true });
+            } else {
+                if (config.xlib) {
+                    mod.addCMacro("NRI_ENABLE_XLIB_SUPPORT", "1");
+                    mod.addCMacro("VK_USE_PLATFORM_XLIB_KHR", "1");
+                }
+                if (config.wayland) {
+                    mod.addCMacro("NRI_ENABLE_WAYLAND_SUPPORT", "1");
+                    mod.addCMacro("VK_USE_PLATFORM_WAYLAND_KHR", "1");
+                }
+                mod.linkSystemLibrary("vulkan", .{ .needed = true });
             }
-            if (config.wayland) {
-                mod.addCMacro("NRI_ENABLE_WAYLAND_SUPPORT", "1");
-                mod.addCMacro("VK_USE_PLATFORM_WAYLAND_KHR", "1");
-            }
-            mod.linkSystemLibrary("vulkan", .{ .needed = true });
         },
-        else => @panic("the Vulkan backend targets Windows, macOS, and Linux"),
+        else => @panic("the Vulkan backend targets Windows, macOS, Linux, and Android"),
     }
 
     try files.append(b.allocator, "Source/VK/ImplVK.cpp");
