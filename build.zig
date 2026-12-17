@@ -36,6 +36,7 @@ const Config = struct {
     wayland: bool,
     vulkan_sdk: ?[]const u8,
     vma_path: ?[]const u8,
+    android_ndk: ?[]const u8,
 };
 
 pub fn build(b: *Build) !void {
@@ -57,6 +58,7 @@ pub fn build(b: *Build) !void {
         .wayland = b.option(bool, "wayland", "Enable the Wayland Vulkan surface") orelse false,
         .vulkan_sdk = b.option([]const u8, "vulkan_sdk", "Path to the Vulkan SDK (default: VULKAN_SDK or VK_SDK_PATH)"),
         .vma_path = b.option([]const u8, "vma_path", "Override path to VMA include directory containing vk_mem_alloc.h"),
+        .android_ndk = b.option([]const u8, "android_ndk", "Path to Android NDK (default: ANDROID_NDK_HOME or lazy android_ndk dep)"),
     };
 
     if (config.agility_sdk and (backend != .d3d12 or !windows)) {
@@ -151,11 +153,74 @@ fn buildLibrary(b: *Build, target: Target, optimize: OptimizeMode, config: Confi
         .language = .cpp,
     });
 
-    return b.addLibrary(.{
+    const lib = b.addLibrary(.{
         .name = "nri",
         .linkage = if (config.shared) .dynamic else .static,
         .root_module = mod,
     });
+    if (target.result.abi.isAndroid()) {
+        configureAndroidNdk(b, target, config.android_ndk, lib);
+    }
+    return lib;
+}
+
+fn configureAndroidNdk(b: *Build, target: Target, override: ?[]const u8, lib: *Compile) void {
+    const ndk_root: []const u8 = blk: {
+        if (override) |p| break :blk p;
+        if (b.graph.environ_map.get("ANDROID_NDK_HOME")) |p| if (p.len > 0) break :blk p;
+        if (b.graph.environ_map.get("ANDROID_NDK_ROOT")) |p| if (p.len > 0) break :blk p;
+        const dep = b.lazyDependency("android_ndk", .{}) orelse return;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const len = dep.builder.root.root_dir.handle.realPath(b.graph.io, &buf) catch @panic("nri: android_ndk realPath");
+        break :blk b.allocator.dupe(u8, buf[0..len]) catch @panic("nri: oom");
+    };
+
+    const hosts = [_][]const u8{ "windows-x86_64", "linux-x86_64", "darwin-x86_64", "darwin-arm64" };
+    var sysroot: []const u8 = std.fs.path.join(b.allocator, &.{ ndk_root, "toolchains", "llvm", "prebuilt", "windows-x86_64", "sysroot" }) catch @panic("nri: oom");
+    for (hosts) |host| {
+        const candidate = std.fs.path.join(b.allocator, &.{ ndk_root, "toolchains", "llvm", "prebuilt", host, "sysroot" }) catch @panic("nri: oom");
+        if (std.Io.Dir.cwd().access(b.graph.io, candidate, .{})) |_| {
+            sysroot = candidate;
+            break;
+        } else |_| {}
+    }
+
+    const triple: []const u8 = switch (target.result.cpu.arch) {
+        .aarch64 => "aarch64-linux-android",
+        .arm => "arm-linux-androideabi",
+        .x86_64 => "x86_64-linux-android",
+        .x86 => "i686-linux-android",
+        else => @panic("nri: unsupported Android CPU architecture"),
+    };
+    const inc = std.fs.path.join(b.allocator, &.{ sysroot, "usr", "include" }) catch @panic("nri: oom");
+    const sys_inc = std.fs.path.join(b.allocator, &.{ inc, triple }) catch @panic("nri: oom");
+    const triple_lib = std.fs.path.join(b.allocator, &.{ sysroot, "usr", "lib", triple }) catch @panic("nri: oom");
+    const api_lib = std.fs.path.join(b.allocator, &.{ triple_lib, "29" }) catch @panic("nri: oom");
+
+    const libc_file = b.addWriteFiles().add("android-libc.txt", b.fmt(
+        \\include_dir={s}
+        \\sys_include_dir={s}
+        \\crt_dir={s}
+        \\msvc_lib_dir=
+        \\kernel32_lib_dir=
+        \\gcc_dir={s}
+        \\darwin_sdk_dir=
+        \\
+    , .{ inc, sys_inc, api_lib, api_lib }));
+
+    lib.setLibCFile(libc_file);
+    lib.root_module.addSystemIncludePath(.{ .cwd_relative = inc });
+    lib.root_module.addSystemIncludePath(.{ .cwd_relative = sys_inc });
+    lib.root_module.addLibraryPath(.{ .cwd_relative = api_lib });
+    lib.root_module.addLibraryPath(.{ .cwd_relative = triple_lib });
+
+    if (b.named_lazy_paths.get("android-libc") == null) {
+        b.addNamedLazyPath("android-libc", libc_file);
+        b.addNamedLazyPath("android-inc", .{ .cwd_relative = inc });
+        b.addNamedLazyPath("android-sys-inc", .{ .cwd_relative = sys_inc });
+        b.addNamedLazyPath("android-api-lib", .{ .cwd_relative = api_lib });
+        b.addNamedLazyPath("android-triple-lib", .{ .cwd_relative = triple_lib });
+    }
 }
 
 fn addD3D11(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]const u8)) !void {

@@ -54,6 +54,11 @@
             .hash = "N-V-__8AAAUNfQJBPHGd3KMhFvl4WLpzHDx9rFkwSf2rFVhr",
             .lazy = true,
         },
+        .android_ndk = .{
+            .url = "https://dl.google.com/android/repository/android-ndk-r27c-windows.zip",
+            .hash = "N-V-__8AAGXduox6Um82KOM4HzSaiIERrSNVKnkaXrfR_XBY",
+            .lazy = true,
+        },
     },
     .paths = .{
         "build.zig",
