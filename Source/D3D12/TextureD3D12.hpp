@@ -48,25 +48,10 @@ Result TextureD3D12::Create(const TextureD3D12Desc& textureD3D12Desc) {
     return Result::SUCCESS;
 }
 
-void TextureD3D12::InitializeSparse() {
-    D3D12_PACKED_MIP_INFO packedMipInfo = {};
-    D3D12_TILE_SHAPE tileShape = {};
-    m_Device->GetResourceTiling(m_Texture, nullptr, &packedMipInfo, &tileShape, nullptr, 0, nullptr);
-
-    // The tile shape may be 0 if all mips are packed
-    m_SparseDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
-    m_SparseDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
-    m_SparseDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
-    m_SparseDesc.standardMipNum = packedMipInfo.NumStandardMips;
-    m_SparseDesc.packedMipNum = packedMipInfo.NumPackedMips;
-    m_SparseDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
-}
-
 Result TextureD3D12::Allocate(MemoryLocation memoryLocation, float priority, bool committed) {
     NRI_CHECK(!m_Texture, "Unexpected");
 
     D3D12_CLEAR_VALUE clearValue = {GetDxgiFormat(m_Desc.format).typed};
-
     const FormatProps& formatProps = GetFormatProps(m_Desc.format);
     if (formatProps.isDepth || formatProps.isStencil) {
         clearValue.DepthStencil.Depth = m_Desc.optimizedClearValue.depthStencil.depth;
@@ -132,7 +117,6 @@ Result TextureD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
     NRI_CHECK(!m_Texture, "Unexpected");
 
     D3D12_CLEAR_VALUE clearValue = {GetDxgiFormat(m_Desc.format).typed};
-
     const FormatProps& formatProps = GetFormatProps(m_Desc.format);
     if (formatProps.isDepth || formatProps.isStencil) {
         clearValue.DepthStencil.Depth = m_Desc.optimizedClearValue.depthStencil.depth;
@@ -161,7 +145,6 @@ Result TextureD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     const D3D12_BARRIER_LAYOUT initialLayout = D3D12_BARRIER_LAYOUT_COMMON;
-
     if (m_Device.GetVersion() >= 10 && m_Device.GetDesc().features.enhancedBarriers) {
         if (isCommitted) {
             HRESULT hr = m_Device->CreateCommittedResource3(&heapDesc.Properties, heapFlagsFixed, &desc1, initialLayout, isRenderableSurface ? &clearValue : nullptr, nullptr, NO_CASTABLE_FORMATS, IID_PPV_ARGS(&m_Texture));
@@ -175,7 +158,6 @@ Result TextureD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
     {
         // TODO: by design textures should not be created in UPLOAD/READBACK heaps, since they can't be mapped. But what about a wrapped texture?
         const D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON;
-
         if (isCommitted) {
             HRESULT hr = m_Device->CreateCommittedResource2(&heapDesc.Properties, heapFlagsFixed, &desc1, initialState, isRenderableSurface ? &clearValue : nullptr, nullptr, IID_PPV_ARGS(&m_Texture));
             NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Device8::CreateCommittedResource2");
@@ -208,4 +190,18 @@ Result TextureD3D12::GetSharedHandle(SharedHandle& sharedHandle) const {
     sharedHandle.size = m_VmaAllocation ? m_VmaAllocation->GetSize() : 0;
 
     return Result::SUCCESS;
+}
+
+void TextureD3D12::InitializeSparse() {
+    D3D12_PACKED_MIP_INFO packedMipInfo = {};
+    D3D12_TILE_SHAPE tileShape = {};
+    m_Device->GetResourceTiling(m_Texture, nullptr, &packedMipInfo, &tileShape, nullptr, 0, nullptr);
+
+    // The tile shape may be 0 if all mips are packed
+    m_SparseDesc.tileWidth = (Dim_t)tileShape.WidthInTexels;
+    m_SparseDesc.tileHeight = (Dim_t)tileShape.HeightInTexels;
+    m_SparseDesc.tileDepth = (Dim_t)tileShape.DepthInTexels;
+    m_SparseDesc.standardMipNum = packedMipInfo.NumStandardMips;
+    m_SparseDesc.packedMipNum = packedMipInfo.NumPackedMips;
+    m_SparseDesc.packedTileNum = packedMipInfo.NumTilesForPackedMips;
 }

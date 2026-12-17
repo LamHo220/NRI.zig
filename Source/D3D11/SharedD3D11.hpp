@@ -1,14 +1,5 @@
 // © 2021 NVIDIA Corporation
 
-MultiThreadProtection::MultiThreadProtection(DeviceD3D11& device)
-    : device(device) {
-    device.EnterCriticalSection();
-}
-
-MultiThreadProtection::~MultiThreadProtection() {
-    device.LeaveCriticalSection();
-}
-
 static inline D3D11_TEXTURE_ADDRESS_MODE GetAddressMode(AddressMode mode) {
     return (D3D11_TEXTURE_ADDRESS_MODE)(D3D11_TEXTURE_ADDRESS_WRAP + (uint32_t)mode);
 }
@@ -326,7 +317,6 @@ uint32_t nri::ConvertPriority(float priority) {
 
     float p = priority * 0.5f + 0.5f;
     float level = 0.0f;
-
     uint32_t result = 0;
     if (p < 0.2f) {
         result = DXGI_RESOURCE_PRIORITY_MINIMUM;
@@ -352,4 +342,13 @@ uint32_t nri::ConvertPriority(float priority) {
     result |= bonus;
 
     return result;
+}
+
+MultiThreadProtection::MultiThreadProtection(DeviceD3D11& device)
+    : device(device) {
+    device.EnterCriticalSection();
+}
+
+MultiThreadProtection::~MultiThreadProtection() {
+    device.LeaveCriticalSection();
 }

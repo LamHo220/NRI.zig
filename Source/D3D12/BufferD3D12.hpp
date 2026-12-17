@@ -34,6 +34,15 @@ Result BufferD3D12::Create(const BufferD3D12Desc& bufferD3D12Desc) {
     if (bufferD3D12Desc.reserved)
         m_Desc.usage |= BufferUsageBits::SPARSE;
 
+    // Reserved resources have no heap properties and cannot be host-mapped
+    if (!(m_Desc.usage & BufferUsageBits::SPARSE)) {
+        D3D12_HEAP_PROPERTIES heapProps = {};
+        HRESULT hr = m_Buffer->GetHeapProperties(&heapProps, nullptr);
+        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12Resource::GetHeapProperties");
+
+        return SetPriorityAndPersistentlyMap(0.0f, false, heapProps);
+    }
+
     return Result::SUCCESS;
 }
 
@@ -62,7 +71,9 @@ Result BufferD3D12::Allocate(MemoryLocation memoryLocation, float priority, bool
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     const D3D12_BARRIER_LAYOUT initialLayout = D3D12_BARRIER_LAYOUT_UNDEFINED;
     // Use legacy resource states for video buffers because D3D12 video validation rejects buffers created with "CreateResource3"
-    bool useEnhancedBarriers = m_Device.GetVersion() >= 10 && m_Device.GetDesc().features.enhancedBarriers && !(m_Desc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE));
+    bool useEnhancedBarriers = m_Device.GetVersion() >= 10
+        && m_Device.GetDesc().features.enhancedBarriers
+        && !(m_Desc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE));
     if (useEnhancedBarriers) {
         HRESULT hr = m_Device.GetVma()->CreateResource3(&allocationDesc, &desc1, initialLayout, nullptr, NO_CASTABLE_FORMATS, &m_VmaAllocation, IID_PPV_ARGS(&m_Buffer));
         NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "D3D12MA::CreateResource3");
@@ -108,7 +119,9 @@ Result BufferD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
     const D3D12_BARRIER_LAYOUT initialLayout = D3D12_BARRIER_LAYOUT_UNDEFINED;
     // Use legacy resource states for video buffers because D3D12 video validation rejects buffers created with "CreateResource3"
-    bool useEnhancedBarriers = m_Device.GetVersion() >= 10 && m_Device.GetDesc().features.enhancedBarriers && !(m_Desc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE));
+    bool useEnhancedBarriers = m_Device.GetVersion() >= 10
+        && m_Device.GetDesc().features.enhancedBarriers
+        && !(m_Desc.usage & (BufferUsageBits::VIDEO_DECODE | BufferUsageBits::VIDEO_ENCODE));
     if (useEnhancedBarriers) {
         if (isCommitted) {
             HRESULT hr = m_Device->CreateCommittedResource3(&heapDesc.Properties, heapFlagsFixed, &desc1, initialLayout, nullptr, nullptr, NO_CASTABLE_FORMATS, IID_PPV_ARGS(&m_Buffer));
@@ -121,7 +134,6 @@ Result BufferD3D12::BindMemory(const MemoryD3D12& memory, uint64_t offset) {
 #endif
     {
         D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON;
-
         bool isUpload = heapDesc.Properties.Type == D3D12_HEAP_TYPE_UPLOAD
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
             || heapDesc.Properties.Type == D3D12_HEAP_TYPE_GPU_UPLOAD
@@ -165,6 +177,12 @@ Result BufferD3D12::GetSharedHandle(SharedHandle& sharedHandle) const {
     return Result::SUCCESS;
 }
 
+NRI_INLINE void* BufferD3D12::Map(uint64_t offset) {
+    NRI_CHECK(m_MappedMemory, "No CPU access");
+
+    return m_MappedMemory + offset;
+}
+
 NRI_INLINE Result BufferD3D12::SetPriorityAndPersistentlyMap(float priority, bool committed, const D3D12_HEAP_PROPERTIES& heapProps) {
     // Priority
     D3D12_RESIDENCY_PRIORITY residencyPriority = (D3D12_RESIDENCY_PRIORITY)ConvertPriority(priority);
@@ -181,8 +199,7 @@ NRI_INLINE Result BufferD3D12::SetPriorityAndPersistentlyMap(float priority, boo
 #endif
         || (heapProps.Type == D3D12_HEAP_TYPE_CUSTOM && heapProps.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE);
 
-    bool isReadback = heapProps.Type == D3D12_HEAP_TYPE_READBACK
-        || (heapProps.Type == D3D12_HEAP_TYPE_CUSTOM && heapProps.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK);
+    bool isReadback = heapProps.Type == D3D12_HEAP_TYPE_READBACK || (heapProps.Type == D3D12_HEAP_TYPE_CUSTOM && heapProps.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK);
     if (isUpload || isReadback) {
         D3D12_RANGE readRange = {};
         if (isReadback)
@@ -193,10 +210,4 @@ NRI_INLINE Result BufferD3D12::SetPriorityAndPersistentlyMap(float priority, boo
     }
 
     return Result::SUCCESS;
-}
-
-NRI_INLINE void* BufferD3D12::Map(uint64_t offset) {
-    NRI_CHECK(m_MappedMemory, "No CPU access");
-
-    return m_MappedMemory + offset;
 }

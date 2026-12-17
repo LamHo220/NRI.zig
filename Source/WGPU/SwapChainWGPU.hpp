@@ -1,9 +1,5 @@
 // © 2026 NVIDIA Corporation
 
-NRI_INLINE Result SwapChainWGPU::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
-    return QueryDisplayRefreshInfo(m_Device, m_Window, info);
-}
-
 static inline WGPUTextureFormat GetSurfaceFormat(const WGPUSurfaceCapabilities& capabilities, SwapChainFormat format) {
     WGPUTextureFormat requested = GetSwapChainTextureFormat(format);
 
@@ -24,7 +20,6 @@ static inline WGPUTextureFormat GetSurfaceFormat(const WGPUSurfaceCapabilities& 
 
 static inline WGPUPresentMode GetSurfacePresentMode(const WGPUSurfaceCapabilities& capabilities, SwapChainBits flags) {
     WGPUPresentMode requested = (flags & SwapChainBits::VSYNC) ? WGPUPresentMode_Fifo : ((flags & SwapChainBits::ALLOW_TEARING) ? WGPUPresentMode_Immediate : WGPUPresentMode_Mailbox);
-
     for (size_t i = 0; i < capabilities.presentModeCount; i++) {
         if (capabilities.presentModes[i] == requested)
             return requested;
@@ -112,7 +107,6 @@ Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
     WGPUTextureFormat format = GetSurfaceFormat(capabilities, swapChainDesc.format);
     WGPUPresentMode presentMode = GetSurfacePresentMode(capabilities, swapChainDesc.flags);
     WGPUCompositeAlphaMode alphaMode = GetSurfaceAlphaMode(capabilities);
-
     WGPUTextureUsage usage = (WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst) & capabilities.usages;
 
     // TODO: remove this workaround when wgpu-native stops reporting "CopyDst" as "CopySrc".
@@ -153,10 +147,8 @@ Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
     return Result::SUCCESS;
 }
 
-Texture* const* SwapChainWGPU::GetTextures(uint32_t& textureNum) const {
-    textureNum = (uint32_t)m_Textures.size();
-
-    return (Texture**)m_Textures.data();
+NRI_INLINE Result SwapChainWGPU::GetDisplayRefreshInfo(DisplayRefreshInfo& info) const {
+    return QueryDisplayRefreshInfo(m_Device, m_Window, info);
 }
 
 Result SwapChainWGPU::GetDisplayDesc(DisplayDesc& displayDesc) {
@@ -194,4 +186,10 @@ Result SwapChainWGPU::Present() {
     }
 
     return status == WGPUStatus_Success ? Result::SUCCESS : Result::FAILURE;
+}
+
+Texture* const* SwapChainWGPU::GetTextures(uint32_t& textureNum) const {
+    textureNum = (uint32_t)m_Textures.size();
+
+    return (Texture**)m_Textures.data();
 }
