@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .vulkan_headers = .{
-            .url = "git+https://github.com/KhronosGroup/Vulkan-Headers#v1.4.371",
-            .hash = "N-V-__8AADRB0AKvpoNSU283SwKG8gWG5SmicYIXhcVvFBu4",
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.371.tar.gz",
+            .hash = "N-V-__8AAIpajwKWNn9KQcY_hOcToYp6D4P-x9Nf4V1uFC2u",
             .lazy = true,
         },
         .directx_headers = .{
