@@ -395,8 +395,12 @@ fn embedMetallib(b: *Build, mod: *Module) void {
 
     const compile = b.addSystemCommand(&.{
         "xcrun",         "-sdk",                      "macosx", "metal",
-        "-std=metal4.0", "-mmacosx-version-min=26.0", "-c",
+        "-std=metal4.0", "-mmacosx-version-min=26.0",
     });
+    compile.addArg("-I");
+    compile.addDirectoryArg(b.path("Include"));
+    compile.addFileInput(b.path("Include/NRI.metal"));
+    compile.addArg("-c");
     compile.addFileArg(b.path(b.fmt("Shaders/{s}.metal", .{name})));
     compile.addArg("-o");
     const air = compile.addOutputFileArg(b.fmt("{s}.air", .{name}));
