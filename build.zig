@@ -30,6 +30,7 @@ const Config = struct {
     shared: bool,
     validation: bool,
     debug_names: bool,
+    imgui: bool,
     agility_sdk: bool,
     metal_shader_converter: bool,
     xlib: bool,
@@ -52,6 +53,7 @@ pub fn build(b: *Build) !void {
         .shared = b.option(bool, "shared", "Build NRI as a shared library") orelse false,
         .validation = b.option(bool, "validation", "Enable the validation backend") orelse true,
         .debug_names = b.option(bool, "debug_names", "Enable debug names and annotations") orelse true,
+        .imgui = b.option(bool, "imgui", "Enable the NRIImgui extension") orelse false,
         .agility_sdk = b.option(bool, "agility_sdk", "Use the Agility SDK for D3D12") orelse (backend == .d3d12 and windows),
         .metal_shader_converter = b.option(bool, "metal_shader_converter", "Convert DXIL to Metal IR") orelse false,
         .xlib = b.option(bool, "xlib", "Enable the Xlib Vulkan surface") orelse (target.result.os.tag == .linux and !target.result.abi.isAndroid()),
@@ -119,6 +121,7 @@ fn buildLibrary(b: *Build, target: Target, optimize: OptimizeMode, config: Confi
         mod.addCMacro("D3D12_ERROR_INVALID_REDIST", "-2005008381");
     }
     if (config.debug_names) mod.addCMacro("NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS", "1");
+    if (config.imgui) mod.addCMacro("NRI_ENABLE_IMGUI_EXTENSION", "1");
     if (config.validation) {
         mod.addCMacro("NRI_ENABLE_VALIDATION_SUPPORT", "1");
         try files.append(b.allocator, "Source/Validation/ImplVal.cpp");
@@ -387,11 +390,11 @@ fn addMetal(b: *Build, mod: *Module, target: Target, files: *std.ArrayList([]con
     }
 
     try files.append(b.allocator, "Source/Metal/ImplMetal.cpp");
-    embedMetallib(b, mod);
+    embedMetallib(b, mod, "InternalMetal");
+    if (config.imgui) embedMetallib(b, mod, "Imgui");
 }
 
-fn embedMetallib(b: *Build, mod: *Module) void {
-    const name = "InternalMetal";
+fn embedMetallib(b: *Build, mod: *Module, name: []const u8) void {
 
     const compile = b.addSystemCommand(&.{
         "xcrun",         "-sdk",                      "macosx", "metal",
