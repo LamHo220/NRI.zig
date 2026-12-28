@@ -59,27 +59,48 @@ using namespace nri;
 #include "VideoSessionD3D12.hpp"
 #include "VideoSessionParametersD3D12.hpp"
 
+HRESULT CreateAdapterProbeD3D12(const char* agilitySdkPath, IUnknown* adapter, REFIID riid, void** device) {
+    MaybeUnused(agilitySdkPath);
+
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+    uint32_t attemptNum = agilitySdkPath ? 4 : 2;
+    for (uint32_t attempt = 0; attempt < attemptNum; attempt++) {
+        const char* path = (attempt & 1) ? nullptr : agilitySdkPath;
+        if (!(attempt & 1) && !path)
+            continue;
+
+        ComPtr<ID3D12DeviceFactory> factory;
+        HRESULT hr = CreateDeviceFactory(path, &factory);
+
+        if (SUCCEEDED(hr) && attempt >= 2)
+            hr = factory->SetFlags(D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_EXISTING_DEVICE | D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_INCOMPATIBLE_EXISTING_DEVICE);
+
+        if (SUCCEEDED(hr)) {
+            hr = factory->CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, riid, device);
+
+            if (SUCCEEDED(hr))
+                return hr;
+        }
+    }
+#endif
+
+    std::lock_guard<std::mutex> lock(GetDeviceCreationMutex());
+
+    return D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, riid, device);
+}
+
 Result CreateDeviceD3D12(const DeviceCreationDesc& desc, const DeviceCreationD3D12Desc& descD3D12, DeviceBase*& device) {
     return CreateImplementation(desc.allocationCallbacks, device, Allocate<DeviceD3D12>(desc.allocationCallbacks, desc.callbackInterface, desc.allocationCallbacks), desc, descD3D12);
 }
 
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-Result ApplyAgilitySdkPathD3D12(const char* agilitySdkPath, const CallbackInterface* callbackInterface) {
+Result ApplyAgilitySdkPathD3D12(const char* agilitySdkPath) {
     if (!agilitySdkPath)
         return Result::SUCCESS;
 
-    HRESULT hr = ApplyAgilitySdkPath(agilitySdkPath);
-    if (callbackInterface) {
-        char message[NRI_MAX_MESSAGE_LENGTH];
-        if (SUCCEEDED(hr))
-            snprintf(message, sizeof(message), "Using Agility SDK v1.%u from '%s'", (uint32_t)NRI_AGILITY_SDK_VERSION_MAJOR, agilitySdkPath);
-        else
-            snprintf(message, sizeof(message), "Continuing with the current D3D12 runtime. Failed to apply Agility SDK from '%s' (0x%08X)", agilitySdkPath, (uint32_t)hr);
+    std::lock_guard<std::mutex> lock(GetDeviceCreationMutex());
 
-        callbackInterface->MessageCallback(SUCCEEDED(hr) ? Message::INFO : Message::WARNING, __FILE__, __LINE__, message, callbackInterface->userArg);
-    }
-
-    return GetResultFromHRESULT(hr);
+    return GetResultFromHRESULT(DeviceD3D12::ApplyAgilitySdkPath(agilitySdkPath));
 }
 #endif
 
@@ -1116,6 +1137,14 @@ static Result NRI_CALL CreatePlacedMicromap(Device& device, Memory* memory, uint
     return ((DeviceD3D12&)device).CreatePlacedMicromap(memory, offset, micromapDesc, micromap);
 }
 
+static Result NRI_CALL GetShaderBindingTableLayout(const Device& device, const ShaderBindingTableDesc& desc, ShaderBindingTableLayout& layout) {
+    return CalculateShaderBindingTableLayout(((const DeviceD3D12&)device).GetDesc(), desc, layout);
+}
+
+static Result NRI_CALL WriteShaderBindingTable(const Pipeline& pipeline, const ShaderBindingTableDesc& desc, uint64_t dstSize, void* dst) {
+    return WriteShaderBindingTableData((const PipelineD3D12&)pipeline, desc, dstSize, dst);
+}
+
 static Result NRI_CALL WriteShaderGroupIdentifiers(const Pipeline& pipeline, uint32_t baseShaderGroupIndex, uint32_t shaderGroupNum, uint32_t dstStride, void* dst) {
     return ((PipelineD3D12&)pipeline).WriteShaderGroupIdentifiers(baseShaderGroupIndex, shaderGroupNum, dstStride, dst);
 }
@@ -1190,6 +1219,8 @@ Result DeviceD3D12::FillFunctionTable(RayTracingInterface& table) const {
     table.CreateCommittedMicromap = ::CreateCommittedMicromap;
     table.CreatePlacedAccelerationStructure = ::CreatePlacedAccelerationStructure;
     table.CreatePlacedMicromap = ::CreatePlacedMicromap;
+    table.GetShaderBindingTableLayout = ::GetShaderBindingTableLayout;
+    table.WriteShaderBindingTable = ::WriteShaderBindingTable;
     table.WriteShaderGroupIdentifiers = ::WriteShaderGroupIdentifiers;
     table.CmdBuildTopLevelAccelerationStructures = ::CmdBuildTopLevelAccelerationStructures;
     table.CmdBuildBottomLevelAccelerationStructures = ::CmdBuildBottomLevelAccelerationStructures;

@@ -2,7 +2,7 @@
 
 static inline uint64_t GetRootDescriptorBaseOffset(const RootDescriptorMappingWGPU& mapping, uint64_t offset) {
     // Dynamic offsets are 32-bit, so keep the upper bits in the bind group's 64-bit base offset
-    return mapping.dynamicOffsetIndex == uint32_t(-1) ? offset : offset & ~uint64_t(UINT32_MAX);
+    return mapping.dynamicOffsetIndex == uint32_t(-1) ? offset : AlignDown(offset, uint64_t(1) << 32);
 }
 
 static uint32_t GetFormatComponentNum(Format format) {
@@ -238,8 +238,8 @@ static void FillTexelCopyTexture(WGPUTexelCopyTextureInfo& out, const TextureWGP
 
 static WGPUExtent3D GetCopySize(const TextureDesc& textureDesc, const TextureRegionDesc& region) {
     WGPUExtent3D size = {};
-    size.width = region.width == WHOLE_SIZE ? GetDimension(GraphicsAPI::WGPU, textureDesc, 0, region.mipOffset) : region.width;
-    size.height = region.height == WHOLE_SIZE ? GetDimension(GraphicsAPI::WGPU, textureDesc, 1, region.mipOffset) : region.height;
+    size.width = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 0);
+    size.height = GetRegionDimension(GraphicsAPI::WGPU, textureDesc, region, 1);
     if (textureDesc.type == TextureType::TEXTURE_3D)
         size.depthOrArrayLayers = region.depth == WHOLE_SIZE ? (uint32_t)GetDimension(GraphicsAPI::WGPU, textureDesc, 2, region.mipOffset) : (uint32_t)GetCountOrOne(region.depth);
     else
@@ -407,12 +407,10 @@ Result CommandBufferWGPU::Create(const CommandAllocator& commandAllocator) {
 }
 
 void CommandBufferWGPU::SetViewports(const Viewport* viewports, uint32_t viewportNum) {
-    if (!m_RenderPass)
-        return;
-
     for (uint32_t i = 0; i < viewportNum; i++) {
         const Viewport& viewport = viewports[i];
-        wgpuRenderPassEncoderSetViewport(m_RenderPass, viewport.x, viewport.y, viewport.width, viewport.height, viewport.depthMin, viewport.depthMax);
+        if (m_RenderPass)
+            wgpuRenderPassEncoderSetViewport(m_RenderPass, viewport.x, viewport.y, viewport.width, viewport.height, viewport.depthMin, viewport.depthMax);
 
         m_Viewport = viewport;
         m_HasViewport = true;
@@ -420,12 +418,10 @@ void CommandBufferWGPU::SetViewports(const Viewport* viewports, uint32_t viewpor
 }
 
 void CommandBufferWGPU::SetScissors(const Rect* rects, uint32_t rectNum) {
-    if (!m_RenderPass)
-        return;
-
     for (uint32_t i = 0; i < rectNum; i++) {
         const Rect& rect = rects[i];
-        SetScissorRect(rect);
+        if (m_RenderPass)
+            SetScissorRect(rect);
 
         m_Scissor = rect;
         m_HasScissor = true;
@@ -589,11 +585,10 @@ void CommandBufferWGPU::SetVertexBuffers(uint32_t baseSlot, const VertexBufferDe
 }
 
 void CommandBufferWGPU::SetIndexBuffer(const Buffer& buffer, uint64_t offset, IndexType indexType) {
-    if (!m_RenderPass)
-        return;
-
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
-    wgpuRenderPassEncoderSetIndexBuffer(m_RenderPass, bufferWGPU, GetIndexFormat(indexType), offset, bufferWGPU.GetSize() - offset);
+    m_IndexBuffer = {bufferWGPU, offset, bufferWGPU.GetSize() - offset};
+    m_IndexFormat = GetIndexFormat(indexType);
+    m_IndexBufferDirty = true;
 }
 
 void CommandBufferWGPU::SetStencilReference(uint8_t frontRef, uint8_t backRef) {
@@ -606,11 +601,10 @@ void CommandBufferWGPU::SetStencilReference(uint8_t frontRef, uint8_t backRef) {
 }
 
 void CommandBufferWGPU::SetBlendConstants(const Color32f& color) {
-    if (!m_RenderPass)
-        return;
+    m_BlendConstants = {color.x, color.y, color.z, color.w};
 
-    WGPUColor wgpuColor = {color.x, color.y, color.z, color.w};
-    wgpuRenderPassEncoderSetBlendConstant(m_RenderPass, &wgpuColor);
+    if (m_RenderPass)
+        wgpuRenderPassEncoderSetBlendConstant(m_RenderPass, &m_BlendConstants);
 }
 
 void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
@@ -725,13 +719,12 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
 
     m_RenderPass = wgpuCommandEncoderBeginRenderPass(m_CommandEncoder, &desc);
     m_VertexBuffersDirty = true;
+    m_IndexBufferDirty = true;
+    m_RenderStateDirty = true;
 
     if (!m_RenderPass)
         ReleaseRenderPassTransientObjects();
 
-    m_HasViewport = false;
-    m_HasScissor = false;
-    m_StencilReference = 0;
     MarkDescriptorSetsDirty(BindPoint::GRAPHICS);
     m_GraphicsRootGroupDirty = true;
 }
@@ -837,6 +830,7 @@ void CommandBufferWGPU::ClearAttachments(const ClearAttachmentDesc* clearAttachm
 
 void CommandBufferWGPU::Draw(const DrawDesc& drawDesc) {
     if (m_RenderPass) {
+        BindRenderState();
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
 
@@ -859,6 +853,8 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
     }
 
     if (m_RenderPass) {
+        BindRenderState();
+        BindIndexBuffer();
         BindVertexBuffers();
         BindRootGroup(BindPoint::GRAPHICS);
 
@@ -879,6 +875,7 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
     if (!m_RenderPass)
         return;
 
+    BindRenderState();
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
 
@@ -907,6 +904,8 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
     if (!m_RenderPass)
         return;
 
+    BindRenderState();
+    BindIndexBuffer();
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
 
@@ -985,8 +984,8 @@ void CommandBufferWGPU::CopyBuffer(Buffer& dstBuffer, uint64_t dstOffset, const 
         return;
     }
 
-    // Copy padding only when both ranges end at the logical buffer size
-    if (copySize == srcSize - srcOffset && copySize == dstSize - dstOffset)
+    // Copy padding only when the destination range ends at the logical buffer size and the source buffer has enough bytes
+    if (copySize == (dstSize - dstOffset) && Align(copySize, 4ull) <= (Align(srcSize, 4ull) - srcOffset))
         copySize = Align(copySize, 4ull);
 
     if ((srcOffset | dstOffset | copySize) & 3) {
@@ -1162,7 +1161,7 @@ void CommandBufferWGPU::ClearStorage(const ClearStorageDesc& clearStorageDesc) {
         uint64_t size = descriptor.GetSize();
         uint64_t offset = descriptor.GetOffset();
         WGPUBuffer buffer = descriptor.GetBuffer();
-        uint64_t clearSize = size & ~3ull;
+        uint64_t clearSize = AlignDown(size, 4);
         if (!clearSize)
             return;
 
@@ -1478,6 +1477,8 @@ Result CommandBufferWGPU::Begin(const DescriptorPool* descriptorPool) {
     m_HasViewport = false;
     m_HasScissor = false;
     m_StencilReference = 0;
+    m_BlendConstants = {};
+    m_IndexBuffer = {};
 
     return m_CommandEncoder ? Result::SUCCESS : Result::FAILURE;
 }
@@ -1520,6 +1521,39 @@ void CommandBufferWGPU::EndPass() {
     }
 
     FlushDeferredEncoderAnnotationPops();
+}
+
+void CommandBufferWGPU::BindIndexBuffer() {
+    if (!m_IndexBufferDirty)
+        return;
+
+    if (m_IndexBuffer.buffer)
+        wgpuRenderPassEncoderSetIndexBuffer(m_RenderPass, m_IndexBuffer.buffer, m_IndexFormat, m_IndexBuffer.offset, m_IndexBuffer.size);
+
+    m_IndexBufferDirty = false;
+}
+
+void CommandBufferWGPU::BindRenderState() {
+    // WebGPU resets the state for a new render pass, but state set earlier in the command buffer stays valid in NRI
+    if (!m_RenderStateDirty)
+        return;
+
+    if (m_GraphicsPipelineWGPU && m_RenderPipeline != m_GraphicsPipelineWGPU->GetRenderPipeline()) {
+        m_RenderPipeline = m_GraphicsPipelineWGPU->GetRenderPipeline();
+        wgpuRenderPassEncoderSetPipeline(m_RenderPass, m_RenderPipeline);
+        RestoreRootConstants(BindPoint::GRAPHICS);
+    }
+
+    if (m_HasViewport)
+        wgpuRenderPassEncoderSetViewport(m_RenderPass, m_Viewport.x, m_Viewport.y, m_Viewport.width, m_Viewport.height, m_Viewport.depthMin, m_Viewport.depthMax);
+
+    if (m_HasScissor)
+        SetScissorRect(m_Scissor);
+
+    wgpuRenderPassEncoderSetBlendConstant(m_RenderPass, &m_BlendConstants);
+    wgpuRenderPassEncoderSetStencilReference(m_RenderPass, m_StencilReference);
+
+    m_RenderStateDirty = false;
 }
 
 void CommandBufferWGPU::BindVertexBuffers() {

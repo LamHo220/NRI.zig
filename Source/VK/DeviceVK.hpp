@@ -964,7 +964,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         if (!isWrapper) {
             ProcessInstanceExtensions(desiredInstanceExts);
 
-            res = CreateInstance(desc.enableGraphicsAPIValidation, desiredInstanceExts, desc.vkInstanceCreateInfoNext);
+            res = CreateInstance(desc.enableGraphicsAPIValidation, desc.enableVKSynchronizationValidation, desiredInstanceExts, desc.vkInstanceCreateInfoNext);
             if (res != Result::SUCCESS)
                 return res;
         }
@@ -1563,7 +1563,8 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.memoryAlignment.bufferShaderResourceOffset = std::lcm((uint32_t)limits.minTexelBufferOffsetAlignment, (uint32_t)limits.minStorageBufferOffsetAlignment); // see "GetBufferUsageFlags"
         m_Desc.memoryAlignment.constantBufferOffset = (uint32_t)limits.minUniformBufferOffsetAlignment;
         m_Desc.memoryAlignment.scratchBufferOffset = AccelerationStructureProps.minAccelerationStructureScratchOffsetAlignment;
-        m_Desc.memoryAlignment.shaderBindingTable = RayTracingPipelineProps.shaderGroupBaseAlignment;
+        m_Desc.memoryAlignment.shaderBindingTableOffset = RayTracingPipelineProps.shaderGroupBaseAlignment;
+        m_Desc.memoryAlignment.shaderRecord = RayTracingPipelineProps.shaderGroupHandleAlignment;
         m_Desc.memoryAlignment.accelerationStructureOffset = 256; // see the spec
         m_Desc.memoryAlignment.micromapOffset = 256;              // see the spec
 
@@ -1572,7 +1573,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
             uint32_t alignment = m_Desc.memoryAlignment.bufferShaderResourceOffset;
             alignment = std::max(alignment, m_Desc.memoryAlignment.constantBufferOffset);
             alignment = std::max(alignment, m_Desc.memoryAlignment.scratchBufferOffset);
-            alignment = std::max(alignment, m_Desc.memoryAlignment.shaderBindingTable);
+            alignment = std::max(alignment, m_Desc.memoryAlignment.shaderBindingTableOffset);
             alignment = std::max(alignment, m_Desc.memoryAlignment.accelerationStructureOffset);
             alignment = std::max(alignment, m_Desc.memoryAlignment.micromapOffset);
 
@@ -1717,6 +1718,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
 
         bool isShaderExecutionReorderingSupported = RayTracingPipelineFeatures.rayTracingPipeline && RayTracingInvocationReorderFeatures.rayTracingInvocationReorder;
         m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = RayTracingPipelineProps.shaderGroupHandleSize;
+        m_Desc.shaderStage.rayTracing.shaderRecordMaxSize = AlignDown(RayTracingPipelineProps.maxShaderGroupStride, RayTracingPipelineProps.shaderGroupHandleAlignment) - RayTracingPipelineProps.shaderGroupHandleSize;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = RayTracingPipelineProps.maxShaderGroupStride;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxHitGroupRecordIndex = isShaderExecutionReorderingSupported ? RayTracingInvocationReorderProps.maxShaderBindingTableRecordIndex : 0;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxMissRecordIndex = isShaderExecutionReorderingSupported ? RayTracingInvocationReorderProps.maxShaderBindingTableRecordIndex : 0;
@@ -3789,7 +3791,7 @@ Result DeviceVK::AcquireTransferContext(QueueVK& queue, TransferContextVK*& cont
     return Result::SUCCESS;
 }
 
-Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext) {
+Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, bool enableVKSynchronizationValidation, const Vector<const char*>& desiredInstanceExts, const void* instanceCreateInfoNext) {
     Vector<const char*> layers(GetStdAllocator());
     if (enableGraphicsAPIValidation)
         layers.push_back("VK_LAYER_KHRONOS_validation");
@@ -3808,7 +3810,8 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     m_InstanceVersion = appInfo.apiVersion;
 
     const VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
-        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT, // TODO: add "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"?
+        VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT,
+        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT,
     };
 
     VkInstanceCreateInfo instanceCreateInfo = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -3836,7 +3839,7 @@ Result DeviceVK::CreateInstance(bool enableGraphicsAPIValidation, const Vector<c
     PNEXTCHAIN_APPEND_STRUCT(messengerCreateInfo);
 
     VkValidationFeaturesEXT validationFeatures = {VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
-    validationFeatures.enabledValidationFeatureCount = GetCountOf(enabledValidationFeatures);
+    validationFeatures.enabledValidationFeatureCount = enableVKSynchronizationValidation ? GetCountOf(enabledValidationFeatures) : 1;
     validationFeatures.pEnabledValidationFeatures = enabledValidationFeatures;
 
     if (enableGraphicsAPIValidation)

@@ -1867,6 +1867,7 @@ NriStruct(DrawIndexedBaseDesc) {        // see "NRI_FILL_DRAW_INDEXED_DESC"
 
 // For "CmdCopyTexture", multi-planar regions must select one plane, with coordinates and extents in that plane's texels.
 // D3D11: multi-planar regional copies are unsupported, use whole-resource copies
+// Compressed formats: regions must start at a block boundary and end at a block boundary or mip edge (VK: must not exceed the mip)
 NriStruct(TextureRegionDesc) {
     Nri(Dim_t) x;
     Nri(Dim_t) y;
@@ -2055,7 +2056,8 @@ NriStruct(DeviceDesc) {
         uint32_t bufferShaderResourceOffset;
         uint32_t constantBufferOffset;
         uint32_t scratchBufferOffset;
-        uint32_t shaderBindingTable;
+        uint32_t shaderBindingTableOffset;
+        uint32_t shaderRecord; // record stride alignment in shader binding tables
         uint32_t accelerationStructureOffset;
         uint32_t micromapOffset;
     } memoryAlignment;
@@ -2191,6 +2193,7 @@ NriStruct(DeviceDesc) {
         // Ray tracing
         struct {
             uint32_t shaderGroupIdentifierSize;
+            uint32_t shaderRecordMaxSize;
             uint32_t shaderBindingTableMaxStride;
             uint32_t shaderBindingTableMaxHitGroupRecordIndex; // SER hit-object table index limit (requires "tiers.shaderExecutionReordering >= 1")
             uint32_t shaderBindingTableMaxMissRecordIndex;     // SER hit-object table index limit (requires "tiers.shaderExecutionReordering >= 1")

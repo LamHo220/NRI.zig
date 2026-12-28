@@ -52,7 +52,7 @@ struct DeviceNONE final : public DeviceBase {
         m_Desc.memoryAlignment.bufferShaderResourceOffset = 1;
         m_Desc.memoryAlignment.constantBufferOffset = 1;
         m_Desc.memoryAlignment.scratchBufferOffset = 1;
-        m_Desc.memoryAlignment.shaderBindingTable = 1;
+        m_Desc.memoryAlignment.shaderBindingTableOffset = 1;
         m_Desc.memoryAlignment.accelerationStructureOffset = 1;
         m_Desc.memoryAlignment.micromapOffset = 1;
 
@@ -152,6 +152,8 @@ struct DeviceNONE final : public DeviceBase {
         m_Desc.shaderStage.mesh.outputComponentMaxNum = (uint32_t)(-1);
 
         m_Desc.shaderStage.rayTracing.shaderGroupIdentifierSize = 32;
+        m_Desc.memoryAlignment.shaderRecord = 32;
+        m_Desc.shaderStage.rayTracing.shaderRecordMaxSize = 4096 - 32;
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxStride = (uint32_t)(-1);
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxHitGroupRecordIndex = (uint32_t)(-1);
         m_Desc.shaderStage.rayTracing.shaderBindingTableMaxMissRecordIndex = (uint32_t)(-1);
@@ -1143,6 +1145,14 @@ static Result NRI_CALL CreatePlacedMicromap(Device&, Memory*, uint64_t, const Mi
     return Result::SUCCESS;
 }
 
+static Result NRI_CALL GetShaderBindingTableLayout(const Device&, const ShaderBindingTableDesc&, ShaderBindingTableLayout&) {
+    return Result::SUCCESS;
+}
+
+static Result NRI_CALL WriteShaderBindingTable(const Pipeline&, const ShaderBindingTableDesc&, uint64_t, void*) {
+    return Result::SUCCESS;
+}
+
 static Result NRI_CALL WriteShaderGroupIdentifiers(const Pipeline&, uint32_t, uint32_t, uint32_t, void*) {
     return Result::SUCCESS;
 }
@@ -1199,6 +1209,8 @@ Result DeviceNONE::FillFunctionTable(RayTracingInterface& table) const {
     table.CreateCommittedMicromap = ::CreateCommittedMicromap;
     table.CreatePlacedAccelerationStructure = ::CreatePlacedAccelerationStructure;
     table.CreatePlacedMicromap = ::CreatePlacedMicromap;
+    table.GetShaderBindingTableLayout = ::GetShaderBindingTableLayout;
+    table.WriteShaderBindingTable = ::WriteShaderBindingTable;
     table.WriteShaderGroupIdentifiers = ::WriteShaderGroupIdentifiers;
     table.CmdBuildTopLevelAccelerationStructures = ::CmdBuildTopLevelAccelerationStructures;
     table.CmdBuildBottomLevelAccelerationStructures = ::CmdBuildBottomLevelAccelerationStructures;

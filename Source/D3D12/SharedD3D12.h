@@ -8,8 +8,13 @@
 #include <dxva.h>
 #include <pix.h>
 
+#include <mutex>
+
+// Non-Agility diagnostics accept an opaque factory pointer
+struct ID3D12DeviceFactory;
+
 // Validate Windows SDK version
-static_assert(D3D12_SDK_VERSION >= 3, "Outdated Windows SDK. D3D12 Ultimate needed (Windows SDK 10.0.20348). Always prefer using latest Agility SDK!");
+static_assert(D3D12_SDK_VERSION >= 3, "Outdated Windows SDK. D3D12 Ultimate needed (Windows SDK 10.0.20348). Always prefer using latest AgilitySDK!");
 
 // "Must-have" constants and structs
 #ifndef D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_BYTE_ALIGNMENT
@@ -207,6 +212,13 @@ D3D12_RESOURCE_DIMENSION GetResourceDimension(TextureType textureType);
 D3D12_SHADING_RATE GetShadingRate(ShadingRate shadingRate);
 D3D12_SHADING_RATE_COMBINER GetShadingRateCombiner(ShadingRateCombiner shadingRateCombiner);
 D3D12_FILTER GetFilter(const SamplerDesc& samplerDesc);
+
+// Device creation
+std::mutex& GetDeviceCreationMutex();
+#if NRI_ENABLE_AGILITY_SDK_SUPPORT
+decltype(&D3D12GetInterface) GetInterfaceFunction();
+HRESULT CreateDeviceFactory(const char* agilitySdkPath, ID3D12DeviceFactory** factory);
+#endif
 
 } // namespace nri
 

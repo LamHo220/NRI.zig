@@ -443,6 +443,11 @@ static inline T Align(T x, size_t alignment) {
     return (T)((size_t(x) + alignment - 1) & ~(alignment - 1));
 }
 
+template <typename T>
+static inline T AlignDown(T x, uint64_t alignment) {
+    return (T)(uint64_t(x) & ~(alignment - 1));
+}
+
 // FNV-1a
 constexpr uint64_t FNV_INIT = 0xCBF29CE484222325ull;
 constexpr uint64_t FNV_PRIME = 0x100000001B3ull;
@@ -667,6 +672,29 @@ static inline Dim_t GetDimension(GraphicsAPI api, const TextureDesc& textureDesc
     }
 
     return dim;
+}
+
+// A region of a compressed format can end at the mip edge inside a block: it's the only valid size in VK, but D3D and WGPU need the entire last block
+static inline Dim_t GetRegionDimension(GraphicsAPI api, const TextureDesc& textureDesc, const TextureRegionDesc& region, Dim_t dimensionIndex) {
+    assert(dimensionIndex < 3);
+
+    Dim_t offset = region.z;
+    Dim_t size = region.depth;
+    if (dimensionIndex == 0) {
+        offset = region.x;
+        size = region.width;
+    } else if (dimensionIndex == 1) {
+        offset = region.y;
+        size = region.height;
+    }
+
+    Dim_t mipSize = GetDimension(api, textureDesc, dimensionIndex, region.mipOffset);
+    if (size == WHOLE_SIZE)
+        return mipSize;
+
+    bool isMipEdge = offset + size == GetDimension(GraphicsAPI::VK, textureDesc, dimensionIndex, region.mipOffset); // not aligned to blocks
+
+    return (isMipEdge && GetFormatProps(textureDesc.format).isCompressed) ? (Dim_t)(mipSize - offset) : size;
 }
 
 static inline void GetPlaneLayout(Format format, PlaneBits planes, uint32_t& stride, uint32_t& blockWidth, uint32_t& blockHeight) {
@@ -984,6 +1012,97 @@ static inline Uid_t ConstructUid(uint8_t luid[8], uint8_t uuid[16], bool isLuidV
 }
 
 #endif
+
+static inline Result CalculateShaderBindingTableLayout(const DeviceDesc& deviceDesc, const ShaderBindingTableDesc& desc, ShaderBindingTableLayout& layout) {
+    if (!deviceDesc.tiers.rayTracing)
+        return Result::UNSUPPORTED;
+
+    if (desc.recordDataSize % 4 || desc.recordDataSize > deviceDesc.shaderStage.rayTracing.shaderRecordMaxSize)
+        return Result::INVALID_ARGUMENT;
+
+    auto align = [](uint64_t size, uint64_t alignment) {
+        return (size + alignment - 1) & ~(alignment - 1);
+    };
+
+    uint64_t stride = align(uint64_t(deviceDesc.shaderStage.rayTracing.shaderGroupIdentifierSize) + desc.recordDataSize, deviceDesc.memoryAlignment.shaderRecord);
+    uint64_t alignment = deviceDesc.memoryAlignment.shaderBindingTableOffset;
+    if (stride > deviceDesc.shaderStage.rayTracing.shaderBindingTableMaxStride)
+        return Result::INVALID_ARGUMENT;
+
+    ShaderBindingTableLayout result = {};
+    ShaderTableLayout* tables[] = {&result.raygen, &result.miss, &result.hit, &result.callable};
+    uint32_t counts[] = {1, desc.miss.recordNum, desc.hit.recordNum, desc.callable.recordNum};
+
+    for (uint32_t i = 0; i < GetCountOf(tables); i++) {
+        if (!counts[i])
+            continue;
+
+        if (result.size > UINT64_MAX - (alignment - 1))
+            return Result::INVALID_ARGUMENT;
+
+        uint64_t offset = align(result.size, alignment);
+        uint64_t size = counts[i] * stride;
+        if (size > UINT64_MAX - offset)
+            return Result::INVALID_ARGUMENT;
+
+        *tables[i] = {offset, size, stride};
+        result.size = offset + size;
+    }
+
+    if (result.size > UINT64_MAX - (alignment - 1))
+        return Result::INVALID_ARGUMENT;
+
+    result.size = align(result.size, alignment);
+    layout = result;
+
+    return Result::SUCCESS;
+}
+
+template <typename T>
+static inline Result WriteShaderBindingTableData(const T& pipeline, const ShaderBindingTableDesc& desc, uint64_t dstSize, void* dst) {
+    const DeviceDesc& deviceDesc = pipeline.GetDevice().GetDesc();
+    ShaderBindingTableLayout layout = {};
+    Result result = CalculateShaderBindingTableLayout(deviceDesc, desc, layout);
+    if (result != Result::SUCCESS)
+        return result;
+
+    if (!dst || dstSize < layout.size || layout.size > SIZE_MAX)
+        return Result::INVALID_ARGUMENT;
+
+    const ShaderTableDesc tables[] = {{&desc.raygen, 1}, desc.miss, desc.hit, desc.callable};
+    const ShaderTableLayout regions[] = {layout.raygen, layout.miss, layout.hit, layout.callable};
+
+    for (const ShaderTableDesc& table : tables) {
+        if (table.recordNum && !table.records)
+            return Result::INVALID_ARGUMENT;
+    }
+
+    uint32_t identifierSize = deviceDesc.shaderStage.rayTracing.shaderGroupIdentifierSize;
+    uint32_t previousShaderGroupIndex = 0;
+    const uint8_t* previousIdentifier = nullptr;
+
+    for (uint32_t i = 0; i < GetCountOf(tables); i++) {
+        for (uint32_t j = 0; j < tables[i].recordNum; j++) {
+            const ShaderRecord& record = tables[i].records[j];
+            uint8_t* data = (uint8_t*)dst + regions[i].offset + j * regions[i].stride;
+            if (previousIdentifier && record.shaderGroupIndex == previousShaderGroupIndex)
+                memcpy(data, previousIdentifier, identifierSize);
+            else {
+                result = pipeline.WriteShaderGroupIdentifiers(record.shaderGroupIndex, 1, identifierSize, data);
+                if (result != Result::SUCCESS)
+                    return result;
+
+                previousShaderGroupIndex = record.shaderGroupIndex;
+                previousIdentifier = data;
+            }
+
+            if (desc.recordDataSize && record.data)
+                memcpy(data + identifierSize, record.data, desc.recordDataSize);
+        }
+    }
+
+    return Result::SUCCESS;
+}
 
 } // namespace nri
 
