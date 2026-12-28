@@ -1,5 +1,7 @@
 #pragma once
 
+#define INITGUID
+#include <initguid.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <d3d12video.h>
